@@ -7,64 +7,72 @@ if not SERPAPI_KEY:
     print("HATA: SERPAPI_KEY ortam degiskeni tanimli degil.")
     sys.exit(1)
 
-# Her urun icin zorunlu marka ve anahtar kelimelerle eslesme dogrulamasi
+# Sadece onayli, guvenilir Kanada perakendecileri (Whitelist)
+TRUSTED_CA_DOMAINS = {
+    "amazon.ca": "Amazon.ca",
+    "walmart.ca": "Walmart Canada",
+    "well.ca": "Well.ca",
+    "bestbuy.ca": "Best Buy Canada",
+    "shoppersdrugmart.ca": "Shoppers Drug Mart",
+    "pharmaprix.ca": "Pharmaprix",
+    "londondrugs.com": "London Drugs",
+    "sephora.com": "Sephora Canada",
+    "jeancoutu.com": "Jean Coutu",
+    "familiprix.com": "Familiprix",
+    "rexall.ca": "Rexall",
+    "canadiantire.ca": "Canadian Tire",
+    "realcanadiansuperstore.ca": "Real Canadian Superstore",
+    "loblaws.ca": "Loblaws",
+    "nofrills.ca": "No Frills",
+    "foodbasics.ca": "Food Basics",
+    "saveonfoods.com": "Save-On-Foods",
+    "dysoncanada.ca": "Dyson Canada",
+    "theordinary.com": "The Ordinary",
+    "staples.ca": "Staples Canada",
+    "costco.ca": "Costco Canada",
+}
+
 TEST_PRODUCTS = [
     {
-        "query": "CeraVe Moisturizing Cream 453g",
+        "name": "CeraVe Moisturizing Cream (453g Tub)",
+        "query": "3606000537422",
+        "fallback_query": "CeraVe Moisturizing Cream 453g",
         "must_include": ["cerave", "moisturizing", "cream"],
-        "must_exclude": ["lotion", "cleanser", "sa ", "healing"],
+        "min_price": 15.0,  # 50ml/85g kucuk tupleri ($7-$11) otomatik eler
+        "max_price": 45.0,
     },
     {
-        "query": "La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml",
-        "must_include": ["roche-posay", "anthelios", "50"],
-        "must_exclude": ["tinted", "body"],
+        "name": "La Roche-Posay Anthelios Ultra-Fluid SPF 50+ (50mL)",
+        "query": "3337875709361",
+        "fallback_query": "La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml",
+        "must_include": ["roche-posay", "anthelios"],
+        "min_price": 22.0,
+        "max_price": 55.0,
     },
     {
-        "query": "The Ordinary Niacinamide 10% + Zinc 1% 30ml",
-        "must_include": ["ordinary", "niacinamide"],
-        "must_exclude": ["60ml", "60 ml", "120ml"],
-    },
-    {
-        "query": "Philips Sonicare 5100 Electric Toothbrush",
-        "must_include": ["philips", "sonicare", "5100"],
-        "must_exclude": ["brush head", "replacement", "heads"],
-    },
-    {
-        "query": "Dyson Airwrap Multi-Styler Complete Long",
-        "must_include": ["dyson", "airwrap"],
-        "must_exclude": ["case", "stand", "bag", "holder", "filter"],
+        "name": "Philips Sonicare 5100 Electric Toothbrush (HX6850/60)",
+        "query": "HX6850/60",
+        "fallback_query": "Philips Sonicare 5100 HX6850/60",
+        "must_include": ["philips", "sonicare"],
+        "min_price": 60.0,  # Yedek basliklari ($20-$40) otomatik eler
+        "max_price": 180.0,
     },
 ]
 
-BLOCKED_DOMAINS = (
-    "desertcart.",
-    "ebay.",
-    "ubereats.com",
-    "doordash.com",
-    ".co.uk",
-    "veehabeauty.com",
-)
 
-
-def is_clean_canadian_offer(store: dict) -> bool:
-    link = (store.get("link") or "").lower()
-    if not link or "currency=usd" in link or "currency=gbp" in link:
-        return False
-    if any(bad in link for bad in BLOCKED_DOMAINS):
-        return False
-    # Fransizca kopya linkleri ele (ornek: /fr/ varsa ingilizcesi genelde gelir)
-    if "/-/fr/" in link or "/fr/products/" in link or "lang=fr" in link:
-        return False
-    return True
-
-
-def title_matches(title: str, must_include: list[str], must_exclude: list[str]) -> bool:
-    t = (title or "").lower()
-    if not all(word in t for word in must_include):
-        return False
-    if any(bad in t for bad in must_exclude):
-        return False
-    return True
+def get_trusted_store_name(link: str) -> str | None:
+    low = (link or "").lower()
+    if not low:
+        return None
+    if "/-/fr/" in low or "/fr-ca/" in low or "/fr/" in low or "lang=fr" in low:
+        return None
+    for domain, label in TRUSTED_CA_DOMAINS.items():
+        if domain in low:
+            # Sephora ABD linklerini ayikla, sadece /ca/ olanlari al
+            if domain == "sephora.com" and "/ca/" not in low:
+                return None
+            return label
+    return None
 
 
 def search_google_shopping_ca(query: str) -> dict:
@@ -101,68 +109,70 @@ def fetch_immersive_stores(page_token: str) -> dict:
 
 
 def main():
-    print("=== LoonPrice SerpApi Canada (gl=ca) Dogrulanmis Coklu Magaza Testi v2 ===")
-    for idx, item_cfg in enumerate(TEST_PRODUCTS, start=1):
-        query = item_cfg["query"]
-        print(f"\n[{idx}/{len(TEST_PRODUCTS)}] Urun: {query}")
+    print("=== LoonPrice UPC + Whitelist Kanada Testi v3 ===")
+    for idx, cfg in enumerate(TEST_PRODUCTS, start=1):
+        print(f"\n[{idx}/{len(TEST_PRODUCTS)}] {cfg['name']} (Arama: {cfg['query']})")
 
-        try:
-            shopping_data = search_google_shopping_ca(query)
-        except Exception as exc:
-            print(f"  ! Google Shopping hatasi: {exc}")
-            continue
-
+        shopping_data = search_google_shopping_ca(cfg["query"])
         results = shopping_data.get("shopping_results", [])
-        if not results:
-            print("  ! shopping_results bos dondu.")
-            continue
+
+        if not results and cfg.get("fallback_query"):
+            print(f"  -> UPC ile sonuc bos, fallback arama: {cfg['fallback_query']}")
+            shopping_data = search_google_shopping_ca(cfg["fallback_query"])
+            results = shopping_data.get("shopping_results", [])
 
         page_token = None
         matched_title = None
-        fallback_matches = []
-
         for item in results:
-            title = item.get("title", "")
-            if title_matches(title, item_cfg["must_include"], item_cfg["must_exclude"]):
-                token = item.get("immersive_product_page_token")
-                if token:
-                    page_token = token
-                    matched_title = title
-                    break
-                else:
-                    fallback_matches.append(item)
+            t = (item.get("title") or "").lower()
+            if all(w in t for w in cfg["must_include"]) and item.get("immersive_product_page_token"):
+                page_token = item["immersive_product_page_token"]
+                matched_title = item.get("title")
+                break
 
         if not page_token:
-            print("  ! Birebir eslesen immersive_product_page_token bulunamadi.")
-            if fallback_matches:
-                print(f"  -> Tekil eslesen ilanlar ({len(fallback_matches)} adet):")
-                for m in fallback_matches[:6]:
-                    print(f"     * {m.get('source')} | {m.get('price')} | {m.get('title')} | {m.get('link')}")
-            else:
-                print("  -> Ilk 5 ham Google Shopping basligi:")
-                for r in results[:5]:
-                    print(f"     - {r.get('title')} ({r.get('source')} - {r.get('price')})")
+            print("  ! Immersive product karti bulunamadi. Tekil Whitelist sonuclari:")
+            seen_stores = set()
+            for item in results:
+                t = (item.get("title") or "").lower()
+                if not all(w in t for w in cfg["must_include"]):
+                    continue
+                store_label = get_trusted_store_name(item.get("link", ""))
+                price_val = item.get("extracted_price")
+                if store_label and store_label not in seen_stores and price_val:
+                    if cfg["min_price"] <= price_val <= cfg["max_price"]:
+                        seen_stores.add(store_label)
+                        print(f"    * {store_label} | ${price_val:.2f} CAD | {item.get('link')}")
             continue
 
-        print(f"  Eslesen Urun: {matched_title}")
-        try:
-            immersive_data = fetch_immersive_stores(page_token)
-        except Exception as exc:
-            print(f"  ! Immersive Product hatasi: {exc}")
-            continue
-
+        print(f"  Eslesen Kart: {matched_title}")
+        immersive_data = fetch_immersive_stores(page_token)
         stores = immersive_data.get("product_results", {}).get("stores", [])
-        clean_stores = [s for s in stores if is_clean_canadian_offer(s)]
-        print(f"  Ham Magaza: {len(stores)} | Temiz Kanada Magazasi: {len(clean_stores)}")
 
-        for s in clean_stores:
-            name = s.get("name", "Bilinmiyor")
-            price = s.get("price", "-")
-            shipping = s.get("shipping", "-")
-            total = s.get("total", "-")
-            link = s.get("link", "-")
-            print(f"    * {name} | Fiyat: {price} | Kargo: {shipping} | Toplam: {total}")
-            print(f"      Link: {link}")
+        verified_offers = []
+        seen_domains = set()
+        for s in stores:
+            link = s.get("link", "")
+            store_label = get_trusted_store_name(link)
+            if not store_label or store_label in seen_domains:
+                continue
+
+            price_val = s.get("extracted_price")
+            if price_val is None or not (cfg["min_price"] <= float(price_val) <= cfg["max_price"]):
+                continue
+
+            seen_domains.add(store_label)
+            verified_offers.append({
+                "store": store_label,
+                "price": float(price_val),
+                "shipping": s.get("shipping", "-"),
+                "total": s.get("extracted_total", price_val),
+                "link": link,
+            })
+
+        print(f"  Dogrulanmis Whitelist Kanada Magaza Sayisi: {len(verified_offers)}")
+        for o in sorted(verified_offers, key=lambda x: x["price"]):
+            print(f"    * {o['store']} | Fiyat: ${o['price']:.2f} CAD | Kargo: {o['shipping']} | Link: {o['link']}")
 
 
 if __name__ == "__main__":
