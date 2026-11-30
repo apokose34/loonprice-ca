@@ -1,9 +1,10 @@
 """
-LoonPrice.com - Tam Doğrulamalı Fiyat, Stok ve Gramaj Senkronizasyon Motoru (v3)
+LoonPrice.com - Evrensel Kanada Fiyat ve Stok Senkronizasyon Motoru (v4)
 ================================================================================
-- Best Buy Canada: Resmi JSON API üzerinden canlı CAD fiyat + stok.
-- Well.ca: Önce hızlı JSON-LD dener, engellenirse gerçek Chromium tarayıcısı
-  (Playwright) ile sayfayı açıp canlı CAD fiyat, stok ve mL/g gramajını doğrular.
+- Best Buy Canada: Resmi JSON API üzerinden canlı CAD fiyat + stok ($0).
+- Well.ca & Tüm Yeni Kanada Mağazaları: Önce hızlı requests + JSON-LD/Meta dener,
+  gerekirse Playwright Chromium ile sayfayı açıp canlı CAD fiyat + stok doğrular ($0).
+- Sonda mağaza bazlı başarı raporu üretir (hangileri $0'a güncelleniyor net görülür).
 """
 
 import json
@@ -62,7 +63,8 @@ def parse_price_value(raw: Any) -> Optional[float]:
     if raw is None:
         return None
     if isinstance(raw, (int, float)):
-        return round(float(raw), 2)
+        val = round(float(raw), 2)
+        return val if val > 0 else None
     cleaned = re.sub(r"[^\d.]", "", str(raw).replace(",", ""))
     try:
         val = round(float(cleaned), 2)
@@ -84,49 +86,84 @@ def extract_size_from_text(text: str) -> tuple[Optional[float], Optional[str]]:
     return None, None
 
 
-def extract_well_ca_from_html(html: str) -> tuple[Optional[float], bool, Optional[float], Optional[str]]:
+def _walk_jsonld_offers(node: Any) -> tuple[Optional[float], Optional[bool], Optional[str]]:
+    """JSON-LD ağacından Product offer fiyatını ve stok bilgisini çıkarır."""
+    if isinstance(node, list):
+        for item in node:
+            p, stk, nm = _walk_jsonld_offers(item)
+            if p is not None:
+                return p, stk, nm
+        return None, None, None
+
+    if not isinstance(node, dict):
+        return None, None, None
+
+    if "@graph" in node and isinstance(node["@graph"], list):
+        p, stk, nm = _walk_jsonld_offers(node["@graph"])
+        if p is not None:
+            return p, stk, nm
+
+    offers = node.get("offers")
+    if offers:
+        offer_list = offers if isinstance(offers, list) else [offers]
+        for offer in offer_list:
+            if not isinstance(offer, dict):
+                continue
+            curr = str(offer.get("priceCurrency", "CAD")).upper()
+            if curr not in ("CAD", ""):
+                continue
+            p = parse_price_value(offer.get("price") or offer.get("lowPrice"))
+            if p is not None:
+                avail = str(offer.get("availability", "")).lower()
+                in_stock = "outofstock" not in avail
+                return p, in_stock, str(node.get("name", ""))
+
+    return None, None, None
+
+
+def extract_generic_from_html(
+    html: str, is_well_ca: bool = False
+) -> tuple[Optional[float], bool, Optional[float], Optional[str]]:
     soup = BeautifulSoup(html, "html.parser")
+    text_low = soup.get_text(" ").lower()
+    in_stock = (
+        "notify me - sold out" not in text_low
+        and "currently unavailable" not in text_low
+        and "out of stock" not in text_low[:4000]
+    )
     price = None
-    in_stock = "notify me - sold out" not in soup.get_text(" ").lower()
     detected_size, detected_unit = None, None
 
-    # 1) JSON-LD kontrolü
+    # 1) Yapısal JSON-LD verisi (en güvenilir katman)
     for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string or "{}")
         except json.JSONDecodeError:
             continue
-        nodes = data if isinstance(data, list) else [data]
-        for node in nodes:
-            if not isinstance(node, dict):
-                continue
-            name_str = str(node.get("name", ""))
-            if name_str and detected_size is None:
-                detected_size, detected_unit = extract_size_from_text(name_str)
-            offers = node.get("offers")
-            if not offers:
-                continue
-            offer_list = offers if isinstance(offers, list) else [offers]
-            for offer in offer_list:
-                if not isinstance(offer, dict):
-                    continue
-                p = parse_price_value(offer.get("price") or offer.get("lowPrice"))
-                if p is not None:
-                    price = p
-                    avail = str(offer.get("availability", "")).lower()
-                    if "outofstock" in avail:
-                        in_stock = False
+        p, stk, nm = _walk_jsonld_offers(data)
+        if p is not None:
+            price = p
+            if stk is not None:
+                in_stock = stk
+            if is_well_ca and nm and detected_size is None:
+                detected_size, detected_unit = extract_size_from_text(nm)
+            break
+
+    # 2) OpenGraph / Microdata meta etiketleri
+    if price is None:
+        for prop in ("product:price:amount", "og:price:amount"):
+            meta_p = soup.find("meta", property=prop)
+            if meta_p and meta_p.get("content"):
+                price = parse_price_value(meta_p["content"])
+                if price is not None:
                     break
+        if price is None:
+            meta_item = soup.find("meta", attrs={"itemprop": "price"})
+            if meta_item and meta_item.get("content"):
+                price = parse_price_value(meta_item["content"])
 
-    # 2) Meta / HTML fiyat seçicileri
-    if price is None:
-        meta_price = soup.find("meta", property="product:price:amount") or soup.find(
-            "meta", attrs={"itemprop": "price"}
-        )
-        if meta_price and meta_price.get("content"):
-            price = parse_price_value(meta_price["content"])
-
-    if price is None:
+    # 3) Well.ca için ek CSS seçicileri
+    if price is None and is_well_ca:
         for sel in (".product_price", ".price", "[itemprop='price']", ".sale_price"):
             el = soup.select_one(sel)
             if el:
@@ -135,7 +172,7 @@ def extract_well_ca_from_html(html: str) -> tuple[Optional[float], bool, Optiona
                     price = p
                     break
 
-    if detected_size is None:
+    if is_well_ca and detected_size is None:
         for sel in (".product_size", "h1", "title"):
             el = soup.select_one(sel)
             if el:
@@ -222,8 +259,8 @@ def run_sync() -> None:
 
     ok_count = 0
     skip_count = 0
+    store_stats: dict[str, dict[str, int]] = {}
 
-    # Playwright tarayıcısını yalnızca Well.ca kayıtları için bir kez başlat
     pw_context = None
     browser = None
     page = None
@@ -244,8 +281,10 @@ def run_sync() -> None:
         for item in listings:
             store = item.get("stores") or {}
             store_slug = store.get("slug", "unknown")
+            store_stats.setdefault(store_slug, {"ok": 0, "fail": 0})
             product_info = item.get("products") or {}
             url = item["product_url"]
+            old_price = float(item["current_price_cad"])
             print(f"- [{store_slug}] {product_info.get('name', '')} -> {url}")
 
             new_price, in_stock, det_size, det_unit = None, True, None, None
@@ -253,28 +292,44 @@ def run_sync() -> None:
             try:
                 if store_slug == "best-buy-ca":
                     new_price, in_stock, det_size, det_unit = scrape_bestbuy_ca(url)
-                elif store_slug == "well-ca":
-                    resp = requests.get(url, headers=HEADERS, timeout=15)
-                    if resp.status_code == 200:
-                        new_price, in_stock, det_size, det_unit = extract_well_ca_from_html(resp.text)
+                else:
+                    is_well = store_slug == "well-ca"
+                    try:
+                        resp = requests.get(url, headers=HEADERS, timeout=12)
+                        if resp.status_code == 200:
+                            new_price, in_stock, det_size, det_unit = extract_generic_from_html(
+                                resp.text, is_well_ca=is_well
+                            )
+                    except Exception:
+                        pass
+
                     if new_price is None and page is not None:
-                        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                        page.goto(url, wait_until="domcontentloaded", timeout=20000)
                         page.wait_for_timeout(1500)
-                        new_price, in_stock, det_size, det_unit = extract_well_ca_from_html(
-                            page.content()
+                        new_price, in_stock, det_size, det_unit = extract_generic_from_html(
+                            page.content(), is_well_ca=is_well
                         )
             except Exception as exc:
                 print(f"  [Hata] {exc}")
 
+            # Fiyat sapma korumasi: eski fiyatin %40 alti veya %220 ustu hatali secimdir
+            if new_price is not None and old_price > 0:
+                if not (old_price * 0.40 <= new_price <= old_price * 2.20):
+                    print(f"  [Reddedildi / Fiyat Sapmasi] {old_price:.2f} -> {new_price:.2f} CAD")
+                    new_price = None
+
             if new_price is not None:
-                update_product_size_if_needed(item["product_id"], product_info, det_size, det_unit)
+                if store_slug == "well-ca":
+                    update_product_size_if_needed(item["product_id"], product_info, det_size, det_unit)
                 update_listing_and_history(item, new_price, in_stock)
                 ok_count += 1
+                store_stats[store_slug]["ok"] += 1
             else:
                 print("  [Doğrulanamadı / Bot Koruması]")
                 skip_count += 1
+                store_stats[store_slug]["fail"] += 1
 
-            time.sleep(0.5)
+            time.sleep(0.3)
     finally:
         if browser:
             browser.close()
@@ -282,6 +337,10 @@ def run_sync() -> None:
             pw_context.stop()
 
     print(f"\nÖZET: {ok_count} kayıt canlı doğrulandı, {skip_count} kayıt doğrulanamadı.")
+    print("\n=== MAĞAZA BAZLI $0 GÜNCELLEME RAPORU ===")
+    for slug, st in sorted(store_stats.items()):
+        total = st["ok"] + st["fail"]
+        print(f"  * {slug}: {st['ok']}/{total} canlı doğrulandı")
 
 
 if __name__ == "__main__":
