@@ -7,34 +7,42 @@ if not SERPER_API_KEY:
     print("HATA: SERPER_API_KEY ortam degiskeni tanimli degil.")
     sys.exit(1)
 
-TRUSTED_CA_DOMAINS = (
-    "amazon.ca",
-    "walmart.ca",
-    "well.ca",
-    "bestbuy.ca",
-    "shoppersdrugmart.ca",
-    "pharmaprix.ca",
-    "londondrugs.com",
-    "sephora.com/ca",
-    "jeancoutu.com",
-    "familiprix.com",
-    "rexall.ca",
-    "canadiantire.ca",
-    "realcanadiansuperstore.ca",
-    "loblaws.ca",
-    "foodbasics.ca",
-    "saveonfoods.com",
-    "dysoncanada.ca",
-    "theordinary.com",
-)
+# Serper.dev 'source' (Magaza adi) -> Bizim veritabani store slug eslesmesi
+TRUSTED_SOURCE_MAP = {
+    "amazon ca": "amazon-ca",
+    "amazon.ca": "amazon-ca",
+    "amazon": "amazon-ca",
+    "walmart.ca": "walmart-ca",
+    "walmart canada": "walmart-ca",
+    "walmart": "walmart-ca",
+    "well.ca": "well-ca",
+    "best buy canada": "best-buy-ca",
+    "bestbuy.ca": "best-buy-ca",
+    "shoppers drug mart": "shoppers-drug-mart",
+    "pharmaprix.ca": "pharmaprix",
+    "pharmaprix": "pharmaprix",
+    "london drugs": "london-drugs",
+    "sephora canada": "sephora-ca",
+    "sephora": "sephora-ca",
+    "jean coutu": "jean-coutu",
+    "familiprix": "familiprix",
+    "rexall": "rexall",
+    "canadian tire": "canadian-tire",
+    "real canadian superstore": "real-canadian-superstore",
+    "loblaws": "loblaws",
+    "food basics": "food-basics",
+    "save-on-foods": "save-on-foods",
+    "dyson canada": "dyson-canada",
+    "the ordinary": "the-ordinary",
+    "costco canada": "costco-ca",
+}
 
-# En zorlu 5 vitrin urunu
 TEST_CASES = [
     {
         "name": "CeraVe Moisturizing Cream 453g",
         "query": "CeraVe Moisturizing Cream 453g",
         "must_include": ["cerave", "moisturizing", "cream"],
-        "must_exclude": ["lotion", "cleanser", "healing", "85g", "50ml", "lid", "pump", "compatible", "pack of 2"],
+        "must_exclude": ["lotion", "cleanser", "healing", "85g", "50ml", "lid", "pump", "compatible", "pack of 2", " + "],
         "min_price": 18.0,
         "max_price": 45.0,
     },
@@ -42,7 +50,7 @@ TEST_CASES = [
         "name": "La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml",
         "query": "La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml",
         "must_include": ["roche-posay", "anthelios"],
-        "must_exclude": ["uvmune", "tinted", "body", "spray", "150ml", "pack of 2"],
+        "must_exclude": ["uvmune", "tinted", "body", "spray", "150ml", "pack of 2", " + "],
         "min_price": 22.0,
         "max_price": 55.0,
     },
@@ -50,7 +58,7 @@ TEST_CASES = [
         "name": "Neutrogena Hydro Boost Gel Cream 50ml",
         "query": "Neutrogena Hydro Boost Gel Cream 50ml",
         "must_include": ["neutrogena", "hydro", "boost"],
-        "must_exclude": ["cleanser", "body", "refill", "eye", "spf", "pack of 2"],
+        "must_exclude": ["cleanser", "body", "refill", "eye", "spf", "pack of 2", " + "],
         "min_price": 14.0,
         "max_price": 40.0,
     },
@@ -58,7 +66,7 @@ TEST_CASES = [
         "name": "Dyson Airwrap i.d. Multi-Styler",
         "query": "Dyson Airwrap i.d. multi-styler",
         "must_include": ["dyson", "airwrap"],
-        "must_exclude": ["case", "stand", "holder", "filter", "brush only", "attachment"],
+        "must_exclude": ["case", "stand", "holder", "filter", "brush only", "attachment", " + "],
         "min_price": 450.0,
         "max_price": 950.0,
     },
@@ -66,7 +74,7 @@ TEST_CASES = [
         "name": "Shark FlexStyle HD430C",
         "query": "Shark FlexStyle HD430C",
         "must_include": ["shark", "flexstyle"],
-        "must_exclude": ["case", "bag", "diffuser only", "attachment", "brush only"],
+        "must_exclude": ["case", "bag", "diffuser only", "attachment", "brush only", " + "],
         "min_price": 180.0,
         "max_price": 450.0,
     },
@@ -84,8 +92,18 @@ def parse_price(raw) -> float | None:
         return None
 
 
+def map_source_to_slug(source: str) -> str | None:
+    s = (source or "").strip().lower()
+    if s in TRUSTED_SOURCE_MAP:
+        return TRUSTED_SOURCE_MAP[s]
+    for k, slug in TRUSTED_SOURCE_MAP.items():
+        if k in s and "seller" not in s:
+            return slug
+    return None
+
+
 def main():
-    print("=== LoonPrice Serper.dev Canada (/shopping) Kalite Testi ===")
+    print("=== LoonPrice Serper.dev Canada (Source + Fiyat) Testi v2 ===")
     headers = {
         "X-API-KEY": SERPER_API_KEY,
         "Content-Type": "application/json",
@@ -106,44 +124,31 @@ def main():
             timeout=25,
         )
         resp.raise_for_status()
-        data = resp.json()
-        items = data.get("shopping", [])
-        print(f"  Ham sonuc sayisi: {len(items)}")
-
-        # Ilk 3 ham sonucu goster (link formatini gormek icin)
-        for sample in items[:3]:
-            print(f"    [Ham Ornek] {sample.get('source')} | {sample.get('price')} | {sample.get('link')}")
+        items = resp.json().get("shopping", [])
 
         matched = []
-        seen_sources = set()
+        seen_slugs = set()
         for it in items:
             title = (it.get("title") or "").lower()
-            link = (it.get("link") or "").lower()
             source = it.get("source") or ""
+            slug = map_source_to_slug(source)
             price_val = parse_price(it.get("price"))
 
+            if not slug or slug in seen_slugs:
+                continue
             if not all(w in title for w in cfg["must_include"]):
                 continue
             if any(b in title for b in cfg["must_exclude"]):
                 continue
             if price_val is None or not (cfg["min_price"] <= price_val <= cfg["max_price"]):
                 continue
-            if not any(dom in link for dom in TRUSTED_CA_DOMAINS):
-                continue
-            if "/fr/" in link or "/-/fr/" in link or "lang=fr" in link:
-                continue
 
-            key = source.lower()
-            if key in seen_sources:
-                continue
-            seen_sources.add(key)
-            matched.append((source, price_val, it.get("delivery", "-"), it.get("title"), it.get("link")))
+            seen_slugs.add(slug)
+            matched.append((slug, source, price_val, it.get("delivery", "-"), it.get("title")))
 
-        print(f"  Temiz Whitelist Kanada Magaza Sayisi: {len(matched)}")
-        for src, pr, dlv, ttl, lnk in sorted(matched, key=lambda x: x[1]):
-            print(f"    * {src} | ${pr:.2f} CAD | Kargo: {dlv}")
-            print(f"      Baslik: {ttl}")
-            print(f"      Link:   {lnk}")
+        print(f"  Eslesen Onayli Kanada Magazasi: {len(matched)}")
+        for slug, src, pr, dlv, ttl in sorted(matched, key=lambda x: x[2]):
+            print(f"    * [{slug}] ({src}) | ${pr:.2f} CAD | Kargo: {dlv} | {ttl}")
 
 
 if __name__ == "__main__":
