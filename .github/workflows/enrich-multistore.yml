@@ -1,0 +1,26 @@
+name: Enrich Multi-Store Canadian Listings
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Kac urun islensein (test icin 10)"
+        required: true
+        default: "10"
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Run Multi-Store Enrichment
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          ENRICH_LIMIT: ${{ github.event.inputs.limit }}
+        run: python scripts/loonprice_multistore_enrich.py
