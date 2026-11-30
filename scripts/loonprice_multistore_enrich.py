@@ -71,6 +71,8 @@ ACCESSORY_BLOCKLIST = [
     "bundle",
     "gift set",
     "value set",
+    " + ",
+    "duo",
 ]
 
 STOPWORDS = {
