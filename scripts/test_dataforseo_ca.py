@@ -35,13 +35,32 @@ def post_and_poll(post_endpoint: str, get_prefix: str, payload: list[dict], max_
             st = gtasks[0].get("status_code")
             if st == 20000:
                 return gtasks[0]
-            if st not in (40602, 20100):  # 40602 = Task In Queue
+            if st not in (40602, 20100):
                 raise RuntimeError(f"Task hatasi ({st}): {gtasks[0].get('status_message')}")
     raise TimeoutError(f"Task zaman asimi: {task_id}")
 
 
+def detect_amazon_ca_language_code() -> str:
+    # DataForSEO'nun Amazon Kanada icin kabul ettigi dil kodunu ucretsiz sorgula
+    r = requests.get(f"{BASE}/merchant/amazon/languages", auth=AUTH, timeout=20)
+    if r.ok:
+        tasks = r.json().get("tasks", [])
+        if tasks and tasks[0].get("result"):
+            for lang in tasks[0]["result"]:
+                code = lang.get("language_code", "")
+                name = (lang.get("language_name") or "").lower()
+                if "canada" in name or code == "en_CA":
+                    return code
+            for lang in tasks[0]["result"]:
+                if lang.get("language_code") == "en_US":
+                    return "en_US"
+    return "en_CA"
+
+
 def test_amazon_asins():
     print("=== 1. DataForSEO Amazon.ca Kilitli ASIN Testi ===")
+    lang_code = detect_amazon_ca_language_code()
+    print(f"(Kullanilan Amazon dil kodu: {lang_code})")
     asins = [
         ("The Ordinary Niacinamide 30ml", "B01MDTVZTZ"),
         ("Shark FlexStyle HD430C", "B0BDT66J9Y"),
@@ -54,7 +73,8 @@ def test_amazon_asins():
                 "merchant/amazon/asin/task_get/advanced",
                 [{
                     "location_name": "Canada",
-                    "language_name": "English",
+                    "language_code": lang_code,
+                    "se_domain": "amazon.ca",
                     "asin": asin,
                     "priority": 2,
                 }],
@@ -75,10 +95,10 @@ def test_amazon_asins():
 def test_google_sellers():
     print("\n=== 2. DataForSEO Google Shopping Canada (Products -> Sellers) Testi ===")
     queries = [
-        ("CeraVe Moisturizing Cream 453g", ["cerave", "moisturizing", "cream"]),
-        ("La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml", ["roche-posay", "anthelios"]),
+        ("CeraVe Moisturizing Cream 453g", ["cerave", "moisturizing", "cream"], ["lotion", "cleanser", "85g", "50ml"]),
+        ("La Roche-Posay Anthelios Ultra-Fluid SPF 50+ 50ml", ["roche-posay", "anthelios"], ["body", "mineral", "uvmune", "tinted"]),
     ]
-    for query, must_words in queries:
+    for query, must_words, bad_words in queries:
         print(f"\n-> Arama: {query}")
         try:
             ptask = post_and_poll(
@@ -97,15 +117,19 @@ def test_google_sellers():
             chosen = None
             for it in items:
                 t = (it.get("title") or "").lower()
-                if all(w in t for w in must_words) and it.get("product_id"):
+                pid = it.get("product_id") or it.get("data_docid")
+                if all(w in t for w in must_words) and not any(b in t for b in bad_words) and pid:
                     chosen = it
+                    chosen["_pid"] = pid
                     break
 
             if not chosen:
-                print("  ! Uygun product_id bulunamadi.")
+                print(f"  ! Uygun product_id bulunamadi (ham sonuc: {len(items)}).")
+                for sample in items[:5]:
+                    print(f"    [Ornek] {sample.get('title')} | product_id={sample.get('product_id')} | price={sample.get('price')}")
                 continue
 
-            pid = chosen["product_id"]
+            pid = chosen["_pid"]
             print(f"  Eslesen Kart: {chosen.get('title')} (product_id: {pid})")
 
             stask = post_and_poll(
