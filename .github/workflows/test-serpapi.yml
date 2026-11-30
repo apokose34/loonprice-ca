@@ -1,0 +1,18 @@
+name: Test SerpApi Multi-Store Canada
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-serpapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Run SerpApi Canada Multi-Store Test
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python scripts/test_serpapi_multistore.py
