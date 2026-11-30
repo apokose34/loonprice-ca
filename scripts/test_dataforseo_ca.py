@@ -16,7 +16,8 @@ BASE = "https://api.dataforseo.com/v3"
 
 def post_and_poll(post_endpoint: str, get_prefix: str, payload: list[dict], max_wait: int = 90) -> dict:
     r = requests.post(f"{BASE}/{post_endpoint}", auth=AUTH, json=payload, timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text}")
     data = r.json()
     tasks = data.get("tasks", [])
     if not tasks or tasks[0].get("status_code") != 20100:
