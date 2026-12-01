@@ -41,6 +41,12 @@ function loadSupabaseSDK() {
 }
 
 window.logStoreClick = function (productId, slug, storeName) {
+  if (typeof window.gtag === "function") {
+    window.gtag("event", "outbound_store_click", {
+      store_name: storeName,
+      product_slug: slug,
+    });
+  }
   if (!sb) return;
   sb.from("click_logs")
     .insert({ product_id: productId, product_slug: slug, store_name: storeName })
@@ -466,6 +472,14 @@ window.openProductModal = async function (productId) {
     similarContainer.innerHTML = "";
   }
 
+  updateProductSeoAndSchema(product);
+  if (typeof window.gtag === "function") {
+    window.gtag("event", "view_item", {
+      currency: "CAD",
+      value: product.lowestTotal,
+      items: [{ item_id: product.slug, item_name: product.name, item_brand: product.brand }],
+    });
+  }
   document.getElementById("productModal").classList.remove("hidden");
 
   const listingIds = product.listings.map((l) => l.listing_id);
@@ -537,7 +551,45 @@ window.openProductModal = async function (productId) {
   }
 };
 
+
+function updateProductSeoAndSchema(product) {
+  const prices = product.listings.map((l) => Number(l.total_price_cad));
+  const lowPrice = Math.min(...prices).toFixed(2);
+  const highPrice = Math.max(...prices).toFixed(2);
+  document.title = `${product.brand} ${product.name} — From $${lowPrice} CAD | LoonPrice`;
+
+  let schemaEl = document.getElementById("loonprice-product-schema");
+  if (!schemaEl) {
+    schemaEl = document.createElement("script");
+    schemaEl.id = "loonprice-product-schema";
+    schemaEl.type = "application/ld+json";
+    document.head.appendChild(schemaEl);
+  }
+  schemaEl.textContent = JSON.stringify({
+    "@context": "https://schema.org/",
+    "@type": "Product",
+    name: `${product.brand} ${product.name}`,
+    image: product.image_url ? [product.image_url] : [],
+    brand: { "@type": "Brand", name: product.brand },
+    sku: product.upc_barcode || product.slug,
+    offers: {
+      "@type": "AggregateOffer",
+      url: `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`,
+      priceCurrency: "CAD",
+      lowPrice,
+      highPrice,
+      offerCount: product.listings.length,
+      availability: product.listings.some((l) => l.in_stock)
+        ? "https://schema.org/InStock"
+        : "https://schema.org/OutOfStock",
+    },
+  });
+}
+
 function closeProductModal() {
+  document.title = "LoonPrice — Canadian Price Comparison | Beauty & Personal Care Tech (CAD)";
+  const schemaEl = document.getElementById("loonprice-product-schema");
+  if (schemaEl) schemaEl.remove();
   document.getElementById("productModal").classList.add("hidden");
   const url = new URL(window.location);
   url.searchParams.delete("product");
