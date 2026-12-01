@@ -333,7 +333,18 @@ def update_listing_and_history(
     resp = requests.patch(patch_url, headers=supabase_headers(), json=patch_payload, timeout=15)
     resp.raise_for_status()
 
-    if abs(new_price - old_price) >= 0.01:
+    today_start_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00+00:00")
+    should_record_daily = abs(new_price - old_price) >= 0.01
+    if not should_record_daily:
+        check_url = (
+            f"{SUPABASE_URL}/rest/v1/price_history"
+            f"?select=id&listing_id=eq.{listing_id}&recorded_at=gte.{today_start_iso}&limit=1"
+        )
+        chk = requests.get(check_url, headers=supabase_headers(), timeout=15)
+        if chk.ok and len(chk.json()) == 0:
+            should_record_daily = True
+
+    if should_record_daily:
         history_url = f"{SUPABASE_URL}/rest/v1/price_history"
         history_payload = {
             "listing_id": listing_id,
@@ -344,6 +355,8 @@ def update_listing_and_history(
             history_url, headers=supabase_headers(), json=history_payload, timeout=15
         )
         h_resp.raise_for_status()
+
+    if abs(new_price - old_price) >= 0.01:
         print(f"  [Fiyat Güncellendi] {old_price:.2f} -> {new_price:.2f} CAD")
     else:
         print(f"  [Doğrulandı] {new_price:.2f} CAD")
