@@ -17,6 +17,16 @@ const STORE_COLORS = {
   "Shoppers Drug Mart": "#9333ea",
   "Sephora Canada": "#0f172a",
   "Best Buy Canada": "#eab308",
+  "London Drugs": "#0284c7",
+  "Familiprix": "#0d9488",
+  "Dyson Canada": "#4f46e5",
+  "The Ordinary": "#334155",
+  "Save-On-Foods": "#ea580c",
+  "Loblaws": "#dc2626",
+  "Real Canadian Superstore": "#2563eb",
+  "Food Basics": "#15803d",
+  "Jean Coutu": "#0369a1",
+  "Rexall": "#0891b2",
 };
 
 function loadSupabaseSDK() {
@@ -491,16 +501,40 @@ window.openProductModal = async function (productId) {
     })
     .filter(Boolean);
 
-  const ctx = document.getElementById("priceChart").getContext("2d");
-  if (priceChartInstance) priceChartInstance.destroy();
-  priceChartInstance = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels: allDates,
-      datasets,
-    },
-    options: { responsive: true, maintainAspectRatio: false },
-  });
+  const chartCanvas = document.getElementById("priceChart");
+  const chartParent = chartCanvas.parentElement;
+  let noticeEl = document.getElementById("priceChartNotice");
+  if (!noticeEl) {
+    noticeEl = document.createElement("div");
+    noticeEl.id = "priceChartNotice";
+    noticeEl.style.cssText =
+      "padding: 1.5rem; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 0.75rem; color: #475569; font-size: 0.92rem; line-height: 1.5;";
+    chartParent.appendChild(noticeEl);
+  }
+
+  if (priceChartInstance) {
+    priceChartInstance.destroy();
+    priceChartInstance = null;
+  }
+
+  if (allDates.length < 2) {
+    chartCanvas.style.display = "none";
+    noticeEl.style.display = "block";
+    const startedLabel = allDates[0] || new Date().toLocaleDateString("en-CA");
+    noticeEl.innerHTML = `<strong style="color:#0f172a; display:block; margin-bottom:0.35rem;">Live Price Tracking Active</strong>Daily multi-store price trend lines appear automatically once 2+ days of verified checks are recorded (tracking since ${startedLabel}).`;
+  } else {
+    chartCanvas.style.display = "block";
+    noticeEl.style.display = "none";
+    const ctx = chartCanvas.getContext("2d");
+    priceChartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: allDates,
+        datasets,
+      },
+      options: { responsive: true, maintainAspectRatio: false },
+    });
+  }
 };
 
 function closeProductModal() {
