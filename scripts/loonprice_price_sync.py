@@ -1,10 +1,9 @@
 """
-LoonPrice.com - Evrensel Kanada Fiyat ve Stok Senkronizasyon Motoru (v4)
+LoonPrice.com - Hibrit Kanada Fiyat ve Stok Senkronizasyon Motoru (v5)
 ================================================================================
-- Best Buy Canada: Resmi JSON API üzerinden canlı CAD fiyat + stok ($0).
-- Well.ca & Tüm Yeni Kanada Mağazaları: Önce hızlı requests + JSON-LD/Meta dener,
-  gerekirse Playwright Chromium ile sayfayı açıp canlı CAD fiyat + stok doğrular ($0).
-- Sonda mağaza bazlı başarı raporu üretir (hangileri $0'a güncelleniyor net görülür).
+1) Best Buy Canada: Resmi JSON API ($0).
+2) Well.ca, Familiprix, The Ordinary, Dyson Canada: JSON-LD / Playwright ($0).
+3) Amazon.ca (Sadece vitrindeki 3+ magazali urunler): DataForSEO kilitli ASIN API.
 """
 
 import json
@@ -25,6 +24,8 @@ if raw_url and not raw_url.startswith(("http://", "https://")):
 
 SUPABASE_URL = raw_url.rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip().strip('"').strip("'")
+DFS_LOGIN = os.environ.get("DATAFORSEO_LOGIN", "").strip()
+DFS_PASSWORD = os.environ.get("DATAFORSEO_PASSWORD", "").strip()
 
 HEADERS = {
     "User-Agent": (
@@ -51,8 +52,8 @@ def supabase_headers() -> dict[str, str]:
 def fetch_active_listings() -> list[dict[str, Any]]:
     url = (
         f"{SUPABASE_URL}/rest/v1/product_listings"
-        "?select=id,product_id,store_id,product_url,current_price_cad,in_stock,"
-        "stores(slug,name),products(name,size_value,size_unit)"
+        "?select=id,product_id,store_id,store_sku,product_url,current_price_cad,in_stock,"
+        "stores(slug,name),products(name,size_value,size_unit,amazon_ca_asin)"
     )
     resp = requests.get(url, headers=supabase_headers(), timeout=20)
     resp.raise_for_status()
@@ -87,7 +88,6 @@ def extract_size_from_text(text: str) -> tuple[Optional[float], Optional[str]]:
 
 
 def _walk_jsonld_offers(node: Any) -> tuple[Optional[float], Optional[bool], Optional[str]]:
-    """JSON-LD ağacından Product offer fiyatını ve stok bilgisini çıkarır."""
     if isinstance(node, list):
         for item in node:
             p, stk, nm = _walk_jsonld_offers(item)
@@ -134,7 +134,6 @@ def extract_generic_from_html(
     price = None
     detected_size, detected_unit = None, None
 
-    # 1) Yapısal JSON-LD verisi (en güvenilir katman)
     for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string or "{}")
@@ -149,7 +148,6 @@ def extract_generic_from_html(
                 detected_size, detected_unit = extract_size_from_text(nm)
             break
 
-    # 2) OpenGraph / Microdata meta etiketleri
     if price is None:
         for prop in ("product:price:amount", "og:price:amount"):
             meta_p = soup.find("meta", property=prop)
@@ -162,7 +160,6 @@ def extract_generic_from_html(
             if meta_item and meta_item.get("content"):
                 price = parse_price_value(meta_item["content"])
 
-    # 3) Well.ca için ek CSS seçicileri
     if price is None and is_well_ca:
         for sel in (".product_price", ".price", "[itemprop='price']", ".sale_price"):
             el = soup.select_one(sel)
@@ -196,6 +193,108 @@ def scrape_bestbuy_ca(url: str) -> tuple[Optional[float], bool, Optional[float],
     price = parse_price_value(data.get("salePrice") or data.get("regularPrice"))
     in_stock = bool(data.get("isAvailableOnline", True))
     return price, in_stock, None, None
+
+
+def extract_asin(item: dict[str, Any]) -> Optional[str]:
+    prod = item.get("products") or {}
+    for candidate in (item.get("store_sku"), prod.get("amazon_ca_asin")):
+        if candidate and re.fullmatch(r"B0[A-Z0-9]{8}", str(candidate).strip()):
+            return str(candidate).strip()
+    m = re.search(r"/(?:dp|gp/product)/(B0[A-Z0-9]{8})", item.get("product_url", ""))
+    return m.group(1) if m else None
+
+
+def fetch_amazon_prices_dataforseo(amazon_items: list[dict[str, Any]]) -> dict[str, tuple[Optional[float], bool]]:
+    """Vitrindeki Amazon.ca ASIN'lerini DataForSEO ile toplu olarak günceller."""
+    results: dict[str, tuple[Optional[float], bool]] = {}
+    if not DFS_LOGIN or not DFS_PASSWORD or not amazon_items:
+        return results
+
+    auth = (DFS_LOGIN, DFS_PASSWORD)
+    base = "https://api.dataforseo.com/v3"
+
+    # Kanada dil kodunu belirle
+    lang_code = "en_CA"
+    try:
+        lr = requests.get(f"{base}/merchant/amazon/languages", auth=auth, timeout=15)
+        if lr.ok:
+            for l in (lr.json().get("tasks") or [{}])[0].get("result") or []:
+                if "canada" in (l.get("language_name") or "").lower() or l.get("language_code") == "en_CA":
+                    lang_code = l["language_code"]
+                    break
+    except Exception:
+        pass
+
+    task_map: dict[str, str] = {}
+    payloads = []
+    for it in amazon_items:
+        asin = extract_asin(it)
+        if not asin:
+            continue
+        payloads.append({
+            "location_name": "Canada",
+            "language_code": lang_code,
+            "se_domain": "amazon.ca",
+            "asin": asin,
+            "priority": 1,
+            "tag": it["id"],
+        })
+
+    if not payloads:
+        return results
+
+    try:
+        post_r = requests.post(
+            f"{base}/merchant/amazon/asin/task_post",
+            auth=auth,
+            json=payloads,
+            timeout=30,
+        )
+        if not post_r.ok:
+            print(f"[DataForSEO] POST hatasi: {post_r.status_code} {post_r.text[:200]}")
+            return results
+        for t in post_r.json().get("tasks", []):
+            if t.get("status_code") == 20100 and t.get("id"):
+                listing_id = (t.get("data") or {}).get("tag")
+                if listing_id:
+                    task_map[t["id"]] = listing_id
+    except Exception as exc:
+        print(f"[DataForSEO] Istek hatasi: {exc}")
+        return results
+
+    if not task_map:
+        return results
+
+    # Standard kuyruk sonuclarini bekle (en fazla ~4 dakika)
+    pending = dict(task_map)
+    deadline = time.time() + 240
+    while pending and time.time() < deadline:
+        time.sleep(10)
+        done_ids = []
+        for task_id, listing_id in pending.items():
+            try:
+                gr = requests.get(f"{base}/merchant/amazon/asin/task_get/advanced/{task_id}", auth=auth, timeout=20)
+                if not gr.ok:
+                    continue
+                t = (gr.json().get("tasks") or [{}])[0]
+                st = t.get("status_code")
+                if st == 20000:
+                    items = ((t.get("result") or [{}])[0]).get("items") or []
+                    if items:
+                        it0 = items[0]
+                        curr = str(it0.get("currency", "CAD")).upper()
+                        price = parse_price_value(it0.get("price_from")) if curr in ("CAD", "") else None
+                        avail = bool(it0.get("is_available", True))
+                        results[listing_id] = (price, avail)
+                    done_ids.append(task_id)
+                elif st not in (40602, 20100):
+                    done_ids.append(task_id)
+            except Exception:
+                continue
+        for did in done_ids:
+            pending.pop(did, None)
+
+    return results
 
 
 def update_product_size_if_needed(
@@ -257,6 +356,19 @@ def run_sync() -> None:
     listings = fetch_active_listings()
     print(f"Toplam {len(listings)} mağaza kaydı canlı doğrulanıyor...")
 
+    # Vitrindeki (3+ magazali) urunleri belirle (DataForSEO kredisi sadece vitrine harcansin)
+    counts_by_product: dict[str, set[str]] = {}
+    for l in listings:
+        counts_by_product.setdefault(l["product_id"], set()).add(l["store_id"])
+    showcase_product_ids = {pid for pid, sids in counts_by_product.items() if len(sids) >= 3}
+
+    amazon_showcase_items = [
+        l for l in listings
+        if (l.get("stores") or {}).get("slug") == "amazon-ca" and l["product_id"] in showcase_product_ids
+    ]
+    print(f"DataForSEO Amazon.ca vitrin ASIN sorgusu hazırlanıyor ({len(amazon_showcase_items)} ürün)...")
+    dfs_amazon_map = fetch_amazon_prices_dataforseo(amazon_showcase_items)
+
     ok_count = 0
     skip_count = 0
     store_stats: dict[str, dict[str, int]] = {}
@@ -292,6 +404,9 @@ def run_sync() -> None:
             try:
                 if store_slug == "best-buy-ca":
                     new_price, in_stock, det_size, det_unit = scrape_bestbuy_ca(url)
+                elif store_slug == "amazon-ca":
+                    if item["id"] in dfs_amazon_map:
+                        new_price, in_stock = dfs_amazon_map[item["id"]]
                 else:
                     is_well = store_slug == "well-ca"
                     try:
@@ -312,7 +427,6 @@ def run_sync() -> None:
             except Exception as exc:
                 print(f"  [Hata] {exc}")
 
-            # Fiyat sapma korumasi: eski fiyatin %40 alti veya %220 ustu hatali secimdir
             if new_price is not None and old_price > 0:
                 if not (old_price * 0.40 <= new_price <= old_price * 2.20):
                     print(f"  [Reddedildi / Fiyat Sapmasi] {old_price:.2f} -> {new_price:.2f} CAD")
@@ -329,7 +443,7 @@ def run_sync() -> None:
                 skip_count += 1
                 store_stats[store_slug]["fail"] += 1
 
-            time.sleep(0.3)
+            time.sleep(0.2)
     finally:
         if browser:
             browser.close()
@@ -337,7 +451,7 @@ def run_sync() -> None:
             pw_context.stop()
 
     print(f"\nÖZET: {ok_count} kayıt canlı doğrulandı, {skip_count} kayıt doğrulanamadı.")
-    print("\n=== MAĞAZA BAZLI $0 GÜNCELLEME RAPORU ===")
+    print("\n=== MAĞAZA BAZLI GÜNLÜK GÜNCELLEME RAPORU ===")
     for slug, st in sorted(store_stats.items()):
         total = st["ok"] + st["fail"]
         print(f"  * {slug}: {st['ok']}/{total} canlı doğrulandı")
