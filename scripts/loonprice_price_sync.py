@@ -267,7 +267,7 @@ def fetch_amazon_prices_dataforseo(amazon_items: list[dict[str, Any]]) -> dict[s
 
     # Standard kuyruk sonuclarini bekle (en fazla ~4 dakika)
     pending = dict(task_map)
-    deadline = time.time() + 240
+    deadline = time.time() + 480
     while pending and time.time() < deadline:
         time.sleep(10)
         done_ids = []
