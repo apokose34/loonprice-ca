@@ -397,7 +397,86 @@ window.resetFilters = function () {
   renderProducts();
 };
 
+
+function ensureMobileTableStyles() {
+  if (document.getElementById("loonprice-mobile-table-css")) return;
+  const style = document.createElement("style");
+  style.id = "loonprice-mobile-table-css";
+  style.textContent = `
+    @media (max-width: 640px) {
+      #productModal .modal-body { padding: 14px !important; }
+      #productModal table thead { display: none !important; }
+      #productModal table, #productModal tbody { display: block !important; width: 100% !important; }
+      #productModal table tbody tr {
+        display: grid !important;
+        grid-template-columns: 1fr auto;
+        gap: 6px 10px;
+        padding: 12px !important;
+        margin-bottom: 10px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #ffffff;
+        align-items: center;
+      }
+      #productModal table tbody td {
+        border: none !important;
+        padding: 0 !important;
+        font-size: 0.85rem;
+      }
+      #productModal table tbody td.lp-cell-store {
+        grid-column: 1 / 2;
+        grid-row: 1;
+        font-size: 0.95rem;
+      }
+      #productModal table tbody td.lp-cell-cta {
+        grid-column: 2 / 3;
+        grid-row: 1;
+        justify-self: end;
+      }
+      #productModal table tbody td.lp-cell-cta a.btn-primary {
+        padding: 6px 12px !important;
+        font-size: 0.82rem !important;
+        white-space: nowrap;
+      }
+      #productModal table tbody td.lp-cell-total {
+        grid-column: 1 / 2;
+        grid-row: 2;
+        font-size: 0.92rem;
+        color: #0f172a;
+      }
+      #productModal table tbody td.lp-cell-ship {
+        grid-column: 2 / 3;
+        grid-row: 2;
+        justify-self: end;
+        color: #475569;
+      }
+      #productModal table tbody td.lp-cell-price {
+        grid-column: 1 / 2;
+        grid-row: 3;
+        color: #64748b;
+        font-size: 0.8rem;
+      }
+      #productModal table tbody td.lp-cell-unit {
+        grid-column: 2 / 3;
+        grid-row: 3;
+        justify-self: end;
+        color: #64748b;
+        font-size: 0.8rem;
+      }
+      #productModal table tbody td.lp-cell-stock {
+        grid-column: 1 / 3;
+        grid-row: 4;
+        color: #15803d;
+        font-size: 0.78rem;
+        font-weight: 600;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 window.openProductModal = async function (productId) {
+  ensureMobileTableStyles();
   const products = groupByProduct(allRows);
   const product = products.find((p) => p.product_id === productId);
   if (!product) return;
@@ -429,13 +508,13 @@ window.openProductModal = async function (productId) {
     .map(
       (l, idx) => `
       <tr>
-        <td><strong>${l.store_name}</strong> ${idx === 0 ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
-        <td>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
-        <td>${Number(l.shipping_cost_cad) === 0 ? "Free" : `$${Number(l.shipping_cost_cad).toFixed(2)} CAD`}</td>
-        <td><strong>$${Number(l.total_price_cad).toFixed(2)} CAD</strong></td>
-        <td>${l.unit_price_per_100_cad ? `$${Number(l.unit_price_per_100_cad).toFixed(2)}` : "—"}</td>
-        <td>${l.in_stock ? "In Stock" : "Out of Stock"}</td>
-        <td><a class="btn-primary" href="${l.target_url}" target="_blank" rel="noopener noreferrer" onclick="logStoreClick('${product.product_id}','${product.slug}','${l.store_name}')">Visit Store</a></td>
+        <td class="lp-cell-store"><strong>${l.store_name}</strong> ${idx === 0 ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
+        <td class="lp-cell-price"><span class="mobile-only-lbl" style="display:none;">Item: </span>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
+        <td class="lp-cell-ship">${Number(l.shipping_cost_cad) === 0 ? "Free Shipping" : `Ship: $${Number(l.shipping_cost_cad).toFixed(2)}`}</td>
+        <td class="lp-cell-total"><strong>$${Number(l.total_price_cad).toFixed(2)} CAD</strong></td>
+        <td class="lp-cell-unit">${l.unit_price_per_100_cad ? `$${Number(l.unit_price_per_100_cad).toFixed(2)} / 100` : "—"}</td>
+        <td class="lp-cell-stock">${l.in_stock ? "In Stock" : "Out of Stock"}</td>
+        <td class="lp-cell-cta"><a class="btn-primary" href="${l.target_url}" target="_blank" rel="noopener noreferrer" onclick="logStoreClick('${product.product_id}','${product.slug}','${l.store_name}')">Visit Store</a></td>
       </tr>`
     )
     .join("");
