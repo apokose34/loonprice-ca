@@ -236,7 +236,7 @@ def fetch_amazon_prices_dataforseo(amazon_items: list[dict[str, Any]]) -> dict[s
             "language_code": lang_code,
             "se_domain": "amazon.ca",
             "asin": asin,
-            "priority": 1,
+            "priority": 2,
             "tag": it["id"],
         })
 
@@ -288,6 +288,7 @@ def fetch_amazon_prices_dataforseo(amazon_items: list[dict[str, Any]]) -> dict[s
                         results[listing_id] = (price, avail)
                     done_ids.append(task_id)
                 elif st not in (40602, 20100):
+                    print(f"  [DataForSEO Task Hatasi] {listing_id}: {st} {t.get('status_message')}")
                     done_ids.append(task_id)
             except Exception:
                 continue
@@ -333,7 +334,7 @@ def update_listing_and_history(
     resp = requests.patch(patch_url, headers=supabase_headers(), json=patch_payload, timeout=15)
     resp.raise_for_status()
 
-    today_start_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00+00:00")
+    today_start_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
     should_record_daily = abs(new_price - old_price) >= 0.01
     if not should_record_daily:
         check_url = (
