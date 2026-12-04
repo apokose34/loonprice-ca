@@ -287,7 +287,7 @@ def fetch_amazon_prices_dataforseo(amazon_items: list[dict[str, Any]]) -> dict[s
                         avail = bool(it0.get("is_available", True))
                         results[listing_id] = (price, avail)
                     done_ids.append(task_id)
-                elif st not in (40602, 20100):
+                elif st not in (40601, 40602, 20100):
                     print(f"  [DataForSEO Task Hatasi] {listing_id}: {st} {t.get('status_message')}")
                     done_ids.append(task_id)
             except Exception:
