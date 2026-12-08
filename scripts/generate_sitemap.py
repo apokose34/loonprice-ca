@@ -33,12 +33,18 @@ def build_sitemap() -> None:
         raise RuntimeError("SUPABASE_URL ve SUPABASE_SERVICE_ROLE_KEY tanımlı olmalıdır.")
 
     resp = requests.get(
-        f"{SUPABASE_URL}/rest/v1/products?select=slug&order=created_at.desc",
+        f"{SUPABASE_URL}/rest/v1/v_product_comparison?select=product_slug",
         headers=supabase_headers(),
         timeout=20,
     )
     resp.raise_for_status()
-    products = resp.json()
+    seen = set()
+    products = []
+    for row in resp.json():
+        s = row.get("product_slug")
+        if s and s not in seen:
+            seen.add(s)
+            products.append({"slug": s})
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     urls = [
