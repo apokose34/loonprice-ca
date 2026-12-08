@@ -1,23 +1,27 @@
 <!DOCTYPE html>
 <html lang="en-CA">
-  <script defer src="/_vercel/insights/script.js"></script>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LoonPrice | Canada Beauty & Personal Care Price Comparison (CAD)</title>
+  <title>LoonPrice | Canada Beauty &amp; Personal Care Price Comparison (CAD)</title>
+  <meta name="description" content="Compare real-time CAD prices, 100 mL/g unit prices, and price history across trusted Canadian retailers. Ships from Canada with no customs fees." />
+  <meta property="og:title" content="LoonPrice | Canada Price Comparison (CAD)" />
+  <meta property="og:description" content="Compare Canadian prices in CAD across Amazon.ca, Sephora, Shoppers Drug Mart, Well.ca, Walmart.ca, Best Buy Canada, and more." />
+  <meta property="og:url" content="https://www.loonprice.com/" />
   <link rel="stylesheet" href="styles.css" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=GTM-NBTZJQZ2"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'GTM-NBTZJQZ2');
+  </script>
+  <script defer src="/_vercel/insights/script.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
   <script src="config.js" defer></script>
   <script src="app.js" defer></script>
 </head>
-  <!-- Google tag (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=GTM-NBTZJQZ2"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-  gtag('config', 'GTM-NBTZJQZ2');
-</script>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
@@ -34,9 +38,9 @@
 
   <main class="container">
     <section class="hero">
-      <h1>Compare Canadian Prices Across 6 Trusted Retailers</h1>
+      <h1>Compare Canadian Prices Across Trusted Retailers</h1>
       <p class="subtitle">
-        Real-time CAD pricing, 100 mL / 100 g unit price math, and 365-day price history for Beauty &amp; Personal Care Tech.
+        Real-time CAD pricing, 100 mL / 100 g unit price math, and price history for Beauty &amp; Personal Care Tech.
       </p>
       <div class="search-row">
         <input id="searchInput" type="search" placeholder="Search CeraVe, La Roche-Posay, Dyson, Shark..." />
@@ -105,8 +109,3 @@
   </footer>
 </body>
 </html>
-<meta name="description" content="Compare real-time CAD prices, 100 mL/g unit prices, and 365-day price history across 6 trusted Canadian retailers. Ships from Canada with no customs fees." />
-  <link rel="canonical" href="https://www.loonprice.com/" />
-  <meta property="og:title" content="LoonPrice | Canada Price Comparison (CAD)" />
-  <meta property="og:description" content="Compare Canadian prices in CAD across Amazon.ca, Sephora, Shoppers Drug Mart, Well.ca, Walmart.ca, and Best Buy Canada." />
-  <meta property="og:url" content="https://www.loonprice.com/" />
