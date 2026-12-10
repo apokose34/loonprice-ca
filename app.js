@@ -397,7 +397,6 @@ window.resetFilters = function () {
   renderProducts();
 };
 
-
 function ensureMobileTableStyles() {
   if (document.getElementById("loonprice-mobile-table-css")) return;
   const style = document.createElement("style");
@@ -555,7 +554,7 @@ window.openProductModal = async function (productId) {
   if (typeof window.gtag === "function") {
     window.gtag("event", "view_item", {
       currency: "CAD",
-      value: product.lowestTotal,
+      value: Number(product.best.total_price_cad),
       items: [{ item_id: product.slug, item_name: product.name, item_brand: product.brand }],
     });
   }
@@ -630,12 +629,36 @@ window.openProductModal = async function (productId) {
   }
 };
 
+function setCanonicalUrl(url) {
+  let linkEl = document.querySelector('link[rel="canonical"]');
+  if (!linkEl) {
+    linkEl = document.createElement("link");
+    linkEl.rel = "canonical";
+    document.head.appendChild(linkEl);
+  }
+  linkEl.href = url;
+}
+
+function setMetaDescription(text) {
+  let metaEl = document.querySelector('meta[name="description"]');
+  if (!metaEl) {
+    metaEl = document.createElement("meta");
+    metaEl.name = "description";
+    document.head.appendChild(metaEl);
+  }
+  metaEl.content = text;
+}
 
 function updateProductSeoAndSchema(product) {
   const prices = product.listings.map((l) => Number(l.total_price_cad));
   const lowPrice = Math.min(...prices).toFixed(2);
   const highPrice = Math.max(...prices).toFixed(2);
+  const canonicalUrl = `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`;
   document.title = `${product.brand} ${product.name} — From $${lowPrice} CAD | LoonPrice`;
+  setCanonicalUrl(canonicalUrl);
+  setMetaDescription(
+    `Compare ${product.brand} ${product.name} prices across ${product.listings.length} Canadian retailers starting from $${lowPrice} CAD on LoonPrice.`
+  );
 
   let schemaEl = document.getElementById("loonprice-product-schema");
   if (!schemaEl) {
@@ -653,7 +676,7 @@ function updateProductSeoAndSchema(product) {
     sku: product.upc_barcode || product.slug,
     offers: {
       "@type": "AggregateOffer",
-      url: `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`,
+      url: canonicalUrl,
       priceCurrency: "CAD",
       lowPrice,
       highPrice,
@@ -667,6 +690,10 @@ function updateProductSeoAndSchema(product) {
 
 function closeProductModal() {
   document.title = "LoonPrice — Canadian Price Comparison | Beauty & Personal Care Tech (CAD)";
+  setCanonicalUrl("https://www.loonprice.com/");
+  setMetaDescription(
+    "Compare Canadian prices in CAD across trusted retailers for Beauty, Skincare, and Personal Care Tech on LoonPrice."
+  );
   const schemaEl = document.getElementById("loonprice-product-schema");
   if (schemaEl) schemaEl.remove();
   document.getElementById("productModal").classList.add("hidden");
@@ -676,6 +703,12 @@ function closeProductModal() {
 }
 
 async function init() {
+  const initialSlug = new URLSearchParams(window.location.search).get("product");
+  setCanonicalUrl(
+    initialSlug
+      ? `https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`
+      : "https://www.loonprice.com/"
+  );
   try {
     if (!SUPABASE_URL || SUPABASE_URL.includes("YOUR_PROJECT_ID")) {
       throw new Error("Update config.js with your Supabase Project URL and Publishable Key.");
