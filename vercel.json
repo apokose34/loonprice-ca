@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "api/render.js": {
+      "includeFiles": "*.{html,js}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/api/render"
+    }
+  ]
+}
