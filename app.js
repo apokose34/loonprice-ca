@@ -74,9 +74,16 @@ function groupByProduct(rows) {
     map.get(row.product_id).listings.push(row);
   }
   for (const p of map.values()) {
-    p.listings.sort((a, b) => Number(a.total_price_cad) - Number(b.total_price_cad));
-    p.best = p.listings[0];
-    p.highest = p.listings[p.listings.length - 1];
+    p.listings.sort((a, b) => {
+      if (Boolean(a.in_stock) !== Boolean(b.in_stock)) {
+        return a.in_stock ? -1 : 1;
+      }
+      return Number(a.total_price_cad) - Number(b.total_price_cad);
+    });
+    const inStockListings = p.listings.filter((l) => l.in_stock);
+    const pool = inStockListings.length ? inStockListings : p.listings;
+    p.best = pool[0];
+    p.highest = pool[pool.length - 1];
     p.savings = Math.max(0, Number(p.highest.total_price_cad) - Number(p.best.total_price_cad));
     const histMin = minPriceByListing.get(p.best.listing_id);
     p.isNinetyDayLow =
@@ -142,7 +149,7 @@ function ensureFilterControls() {
         <div style="display:flex;gap:16px;">
           <a href="#" onclick="openInfoModal('about');return false;" style="color:#475569;text-decoration:none;font-weight:600;">About</a>
           <a href="#" onclick="openInfoModal('how');return false;" style="color:#475569;text-decoration:none;font-weight:600;">How It Works</a>
-          <a href="#" onclick="openInfoModal('privacy');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Terms</a>
+          <a href="#" onclick="openInfoModal('privacy');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Disclosure</a>
         </div>
       </div>
     `;
@@ -173,11 +180,11 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified Canadian retailers daily (Amazon.ca, Sephora Canada, Shoppers Drug Mart, Well.ca, Walmart Canada, and Best Buy Canada). Rankings are strictly sorted by lowest total CAD price—completely unbiased and transparent.";
+      "Our automated tracker monitors verified Canadian retailers (including Amazon.ca, Best Buy Canada, Well.ca, Dyson Canada, Familiprix, The Ordinary, Sephora Canada, Walmart Canada, Shoppers Drug Mart, and London Drugs). In-stock listings are ranked strictly by lowest total CAD price—completely unbiased and transparent.";
   } else {
-    title.textContent = "Privacy & Terms";
+    title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
-      "LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch. Prices and stock are verified daily from public retailer listings.";
+      "<strong>Affiliate Disclosure:</strong> LoonPrice is an independent Canadian price comparison service and may earn a commission from qualifying purchases made through retailer links, at no extra cost to you. Rankings remain strictly sorted by lowest total CAD price.<br><br><strong>Privacy:</strong> LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch.";
   }
   document.getElementById("infoModal").classList.remove("hidden");
 };
@@ -465,7 +472,6 @@ function ensureMobileTableStyles() {
       #productModal table tbody td.lp-cell-stock {
         grid-column: 1 / 3;
         grid-row: 4;
-        color: #15803d;
         font-size: 0.78rem;
         font-weight: 600;
       }
@@ -507,12 +513,12 @@ window.openProductModal = async function (productId) {
     .map(
       (l, idx) => `
       <tr>
-        <td class="lp-cell-store"><strong>${l.store_name}</strong> ${idx === 0 ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
+        <td class="lp-cell-store"><strong>${l.store_name}</strong> ${idx === 0 && l.in_stock ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
         <td class="lp-cell-price"><span class="mobile-only-lbl" style="display:none;">Item: </span>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
         <td class="lp-cell-ship">${Number(l.shipping_cost_cad) === 0 ? "Free Shipping" : `Ship: $${Number(l.shipping_cost_cad).toFixed(2)}`}</td>
         <td class="lp-cell-total"><strong>$${Number(l.total_price_cad).toFixed(2)} CAD</strong></td>
         <td class="lp-cell-unit">${l.unit_price_per_100_cad ? `$${Number(l.unit_price_per_100_cad).toFixed(2)} / 100` : "—"}</td>
-        <td class="lp-cell-stock">${l.in_stock ? "In Stock" : "Out of Stock"}</td>
+        <td class="lp-cell-stock" style="color:${l.in_stock ? "#15803d" : "#b91c1c"};font-weight:600;">${l.in_stock ? "In Stock" : "Out of Stock"}</td>
         <td class="lp-cell-cta"><a class="btn-primary" href="${l.target_url}" target="_blank" rel="noopener noreferrer" onclick="logStoreClick('${product.product_id}','${product.slug}','${l.store_name}')">Visit Store</a></td>
       </tr>`
     )
@@ -709,6 +715,10 @@ async function init() {
       ? `https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`
       : "https://www.loonprice.com/"
   );
+  const gridEl = document.getElementById("productGrid");
+  if (gridEl && !initialSlug) {
+    gridEl.innerHTML = `<div class="card" style="grid-column:1 / -1;text-align:center;padding:36px 20px;"><p class="subtitle" style="margin:0;">Loading live Canadian prices (CAD)...</p></div>`;
+  }
   try {
     if (!SUPABASE_URL || SUPABASE_URL.includes("YOUR_PROJECT_ID")) {
       throw new Error("Update config.js with your Supabase Project URL and Publishable Key.");
@@ -777,6 +787,25 @@ document.getElementById("waitlistForm").addEventListener("submit", async (e) => 
   } catch {
     msg.textContent = "Unable to save right now. Please try again.";
   }
+});
+
+document.getElementById("productModal").addEventListener("click", (e) => {
+  if (e.target.id === "productModal") closeProductModal();
+});
+document.getElementById("waitlistModal").addEventListener("click", (e) => {
+  if (e.target.id === "waitlistModal") e.target.classList.add("hidden");
+});
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.id === "infoModal") e.target.classList.add("hidden");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const prodModal = document.getElementById("productModal");
+  if (prodModal && !prodModal.classList.contains("hidden")) closeProductModal();
+  const waitModal = document.getElementById("waitlistModal");
+  if (waitModal && !waitModal.classList.contains("hidden")) waitModal.classList.add("hidden");
+  const infoModal = document.getElementById("infoModal");
+  if (infoModal && !infoModal.classList.contains("hidden")) infoModal.classList.add("hidden");
 });
 
 init();
