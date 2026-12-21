@@ -1,8 +1,10 @@
 """
-LoonPrice.com - Faz 2 Acik Kanada Magaza Kesif Testi (SADECE OKUMA / $0)
-========================================================================
+LoonPrice.com - Faz 3 Katalog Cesitlendirme Kesif Testi (SADECE OKUMA / $0)
+==========================================================================
 Sadece Python standart kutuphanesini kullanir (ek paket gerekmez).
 Veritabanina HIC dokunmaz.
+K-Beauty disindaki 4 kategori icin acik Kanada magazalarini ve
+Best Buy Canada API kapsamini test eder.
 """
 
 import json
@@ -16,27 +18,27 @@ USER_AGENT = (
 )
 
 CANDIDATES = [
-    # K-Beauty / Skincare / Clean Beauty (Kanada)
-    ("Chuusi CA", "beauty-skincare", "https://www.chuusi.ca"),
-    ("PinknBlossom CA", "beauty-skincare", "https://pinknblossom.com"),
-    ("The KShop CA", "beauty-skincare", "https://thekshop.ca"),
-    ("Skin.to CA", "beauty-skincare", "https://skin.to"),
-    ("Oceanbuy CA", "beauty-skincare", "https://oceanbuy.ca"),
-    ("Etiket CA", "beauty-skincare", "https://etiket.ca"),
-    ("The Detox Market CA", "beauty-skincare", "https://www.thedetoxmarket.ca"),
-    ("Gee Beauty CA", "beauty-skincare", "https://geebeauty.ca"),
-    # Coffee & Kitchen Appliances (Kanada)
-    ("Coffee Addicts CA", "home-coffee-appliances", "https://coffeeaddicts.ca"),
-    ("Cafe Fabrique CA", "home-coffee-appliances", "https://cafefabrique.com"),
-    ("Kitchen Barista CA", "home-coffee-appliances", "https://kitchenbarista.com"),
-    ("Consiglios Kitchenware CA", "home-coffee-appliances", "https://www.consiglioskitchenware.com"),
-    ("Espresso Planet CA", "home-coffee-appliances", "https://www.espressoplanet.com"),
-    # Outdoor & Fitness (Kanada - 4. kategori adayi)
-    ("The Last Hunt CA", "outdoor-fitness", "https://www.thelasthunt.com"),
-    ("Breathe Outdoors CA", "outdoor-fitness", "https://breatheoutdoors.ca"),
-    ("Skiis & Biikes CA", "outdoor-fitness", "https://skiisandbiikes.com"),
-    ("Monod Sports CA", "outdoor-fitness", "https://www.monodsports.com"),
-    ("Wilderness Supply CA", "outdoor-fitness", "https://www.wildernesssupply.ca"),
+    # 1. Coffee & Kitchen Appliances (Mevcut 6 kahve magazasina ek)
+    ("Espresso Dolce CA", "home-coffee-appliances", "https://espressodolce.ca"),
+    ("Espresso Canada", "home-coffee-appliances", "https://espressocanada.com"),
+    ("Coffee Warehouse CA", "home-coffee-appliances", "https://coffeewarehouse.ca"),
+    # 2. Vitamins & Supplements (Kanada yuksek hacimli yeni dikey)
+    ("Lifestyle Markets CA", "vitamins-supplements", "https://lifestylemarkets.com"),
+    ("Village Vitamin Store CA", "vitamins-supplements", "https://villagevitaminstore.ca"),
+    ("Top Nutrition & Fitness CA", "vitamins-supplements", "https://topnutritionandfitness.com"),
+    ("Webber Naturals CA", "vitamins-supplements", "https://webbernaturals.com"),
+    ("Natural Vitamin Direct CA", "vitamins-supplements", "https://natvd.myshopify.com"),
+    # 3. Outdoor & Fitness (Skiis & Biikes + Monod Sports yanina ek)
+    ("Chateau Mountain Sports CA", "outdoor-fitness", "https://chateaumountainsports.com"),
+    ("Sunshine & Ski CA", "outdoor-fitness", "https://sunshineandski.com"),
+    ("The Outfitters CA", "outdoor-fitness", "https://theoutfitters.nf.ca"),
+    ("The Trail Runner Store CA", "outdoor-fitness", "https://www.trailrunnerstore.com"),
+    ("Sojourn Outdoors CA", "outdoor-fitness", "https://sojournoutdoors.com"),
+    # 4. Pet Food & Supplies (Orijen, Acana, Royal Canin - yuksek sepet)
+    ("PetMax CA", "pet-supplies", "https://www.petmax.ca"),
+    ("Juicy Pet CA", "pet-supplies", "https://juicypet.ca"),
+    ("Pet Cuisine CA", "pet-supplies", "https://petcuisine.ca"),
+    ("Pawparazzi Pet CA", "pet-supplies", "https://pawparazzipet.ca"),
 ]
 
 
@@ -67,7 +69,7 @@ def test_shopify(name: str, cat: str, base_url: str) -> None:
             price = v0.get("price")
             avail = "available" in v0
             img = bool(p0.get("images"))
-            title = (p0.get("title") or "")[:55]
+            title = (p0.get("title") or "")[:50]
             print(
                 f"[ACIK [OK]] {name} ({cat}) | {ep.split('?')[0]} | "
                 f"price={bool(price)} avail={avail} img={img} | ornek: {title} (${price})"
@@ -81,8 +83,18 @@ def test_shopify(name: str, cat: str, base_url: str) -> None:
 
 
 def test_bestbuy_queries() -> None:
-    print("\n=== BEST BUY CANADA API KAPSAM TESTI ($0) ===")
-    for q in ("Breville espresso", "DeLonghi espresso", "Fellow coffee", "Dyson", "Shark", "Garmin"):
+    print("\n=== BEST BUY CANADA API CESITLENDIRME TESTI ($0) ===")
+    queries = (
+        "Breville",
+        "DeLonghi",
+        "Fellow",
+        "KitchenAid",
+        "Vitamix",
+        "Oral-B",
+        "Braun",
+        "Philips Sonicare",
+    )
+    for q in queries:
         url = f"https://www.bestbuy.ca/api/v2/json/search?query={urllib.parse.quote(q)}&pageSize=10"
         try:
             status, data = fetch_json(url)
@@ -98,7 +110,7 @@ def test_bestbuy_queries() -> None:
 
 
 if __name__ == "__main__":
-    print("=== LOONPRICE FAZ 2 ACIK KANADA MAGAZA KESIF TESTI (SADECE OKUMA / $0) ===")
+    print("=== LOONPRICE FAZ 3 KATALOG CESITLENDIRME KESIF TESTI ($0 / DB YOK) ===")
     for name, cat, base_url in CANDIDATES:
         test_shopify(name, cat, base_url)
     test_bestbuy_queries()
