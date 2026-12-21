@@ -1,17 +1,22 @@
 """
-LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API, Phase 2)
+LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API, Phase 3)
 ==========================================================================
-Downloads live catalogs from 13 verified open Canadian Shopify stores:
-  - K-Beauty / Skincare (7): Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty,
-    PinknBlossom, The KShop, Skin.to, Oceanbuy
-  - Coffee & Appliances (6): Eight Ounce Coffee, Whole Latte Love CA,
-    ECS Coffee, Coffee Addicts CA, Consiglio's Kitchenware, Espresso Planet
+Downloads live catalogs from 31 verified open Canadian Shopify stores + Best Buy Canada Direct:
+  1. K-Beauty / Skincare (7): Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty,
+     PinknBlossom, The KShop, Skin.to, Oceanbuy
+  2. Coffee & Home Appliances (9 + Best Buy CA Direct): Eight Ounce Coffee,
+     Whole Latte Love CA, ECS Coffee, Coffee Addicts CA, Consiglio's Kitchenware,
+     Espresso Planet, Espresso Dolce, Espresso Canada, Coffee Warehouse + Best Buy Canada
+  3. Outdoor & Fitness (7): Skiis & Biikes, Monod Sports, Chateau Mountain Sports,
+     Sunshine & Ski, The Outfitters, The Trail Runner Store, Sojourn Outdoors
+  4. Vitamins & Supplements (4): Lifestyle Markets, Village Vitamin Store,
+     Top Nutrition & Fitness, Natural Vitamin Direct
+  5. Pet Food & Supplies (4): PetMax, Juicy Pet, Pet Cuisine, Pawparazzi Pet
 
 Strict quality guards:
-  - Rejects refurbished, bundles, kits, minis, samples, refills, and spare parts
-  - Detects canonical brand from vendor + title (handles internal vendor codes like VC-B001)
-  - Extracts normalized size (mL / g / unit)
-  - Enforces exact color matching on coffee machines/appliances (no Black vs Stainless mixups)
+  - Rejects refurbished, bundles, multi-packs (2x/6x), kits, minis, samples, refills, spare parts
+  - Category-specific locks: size (K-Beauty), color (Coffee), gender+size+LS/SS+Pro/GTX (Outdoor),
+    dosage+count (Vitamins), pet+weight (Pet)
   - Preserves exact Shopify ?variant=<id> URLs for multi-variant products
   - Rejects any cross-store match where max_price / min_price > 1.85
   - Upserts only 2+ store verified matches and records 1 daily price_history row per listing
@@ -23,6 +28,7 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -45,6 +51,8 @@ CLUSTERS = [
         "label": "K-Beauty & Skincare",
         "category_slug": "beauty-skincare",
         "mode": "kbeauty",
+        "prefix": "kb",
+        "max_pages": 16,
         "stores": [
             ("mikaela-beauty", "Mikaela Beauty", "https://www.mikaela-beauty.com", "/products.json"),
             ("sukoshi-mart", "Sukoshi Mart", "https://sukoshimart.com", "/products.json"),
@@ -59,6 +67,9 @@ CLUSTERS = [
         "label": "Coffee & Home Appliances",
         "category_slug": "home-coffee-appliances",
         "mode": "coffee",
+        "prefix": "cf",
+        "max_pages": 12,
+        "include_bestbuy": True,
         "stores": [
             ("eight-ounce-coffee", "Eight Ounce Coffee", "https://eightouncecoffee.ca", "/products.json"),
             ("whole-latte-love-ca", "Whole Latte Love CA", "https://www.wholelattelove.ca", "/products.json"),
@@ -66,6 +77,51 @@ CLUSTERS = [
             ("coffee-addicts-ca", "Coffee Addicts CA", "https://coffeeaddicts.ca", "/products.json"),
             ("consiglios-kitchenware", "Consiglio's Kitchenware", "https://www.consiglioskitchenware.com", "/products.json"),
             ("espresso-planet", "Espresso Planet", "https://www.espressoplanet.com", "/products.json"),
+            ("espresso-dolce", "Espresso Dolce", "https://espressodolce.ca", "/products.json"),
+            ("espresso-canada", "Espresso Canada", "https://espressocanada.com", "/products.json"),
+            ("coffee-warehouse-ca", "Coffee Warehouse", "https://coffeewarehouse.ca", "/products.json"),
+        ],
+    },
+    {
+        "label": "Outdoor & Fitness",
+        "category_slug": "outdoor-fitness",
+        "mode": "outdoor",
+        "prefix": "od",
+        "max_pages": 12,
+        "stores": [
+            ("skiis-and-biikes", "Skiis & Biikes", "https://skiisandbiikes.com", "/products.json"),
+            ("monod-sports", "Monod Sports", "https://www.monodsports.com", "/products.json"),
+            ("chateau-mountain-sports", "Chateau Mountain Sports", "https://chateaumountainsports.com", "/products.json"),
+            ("sunshine-and-ski", "Sunshine & Ski", "https://sunshineandski.com", "/products.json"),
+            ("the-outfitters-ca", "The Outfitters", "https://theoutfitters.nf.ca", "/products.json"),
+            ("trail-runner-store", "The Trail Runner Store", "https://www.trailrunnerstore.com", "/products.json"),
+            ("sojourn-outdoors", "Sojourn Outdoors", "https://sojournoutdoors.com", "/products.json"),
+        ],
+    },
+    {
+        "label": "Vitamins & Supplements",
+        "category_slug": "vitamins-supplements",
+        "mode": "vitamins",
+        "prefix": "vt",
+        "max_pages": 12,
+        "stores": [
+            ("lifestyle-markets", "Lifestyle Markets", "https://lifestylemarkets.com", "/products.json"),
+            ("village-vitamin-store", "Village Vitamin Store", "https://villagevitaminstore.ca", "/products.json"),
+            ("top-nutrition-ca", "Top Nutrition & Fitness", "https://topnutritionandfitness.com", "/products.json"),
+            ("natural-vitamin-direct", "Natural Vitamin Direct", "https://natvd.myshopify.com", "/products.json"),
+        ],
+    },
+    {
+        "label": "Pet Food & Supplies",
+        "category_slug": "pet-supplies",
+        "mode": "pet",
+        "prefix": "pt",
+        "max_pages": 12,
+        "stores": [
+            ("petmax-ca", "PetMax", "https://www.petmax.ca", "/products.json"),
+            ("juicy-pet-ca", "Juicy Pet", "https://juicypet.ca", "/products.json"),
+            ("pet-cuisine-ca", "Pet Cuisine", "https://petcuisine.ca", "/products.json"),
+            ("pawparazzi-pet-ca", "Pawparazzi Pet", "https://pawparazzipet.ca", "/products.json"),
         ],
     },
 ]
@@ -73,10 +129,10 @@ CLUSTERS = [
 SKIP_WORDS = re.compile(
     r"\b("
     r"refurbished|open box|used|bundle|value set|gift set|duo|trio|kit|mini|travel size|sample|warehouse sale|damaged|gift card|"
-    r"refill|refills|"
+    r"refill|refills|case of|pack of|multi-?pack|2-?pack|3-?pack|4-?pack|6-?pack|12-?pack|\d+x|"
     r"part|parts|gasket|o-ring|filter pack|replacement|assembly|display assembly|burr|burrs|hopper|gearbox|motor|board|pcb|valve|switch|"
     r"screw|seal|spring|cable|hose|tube|clamp|ring|knob|lever|handle|lid|cap replacement|bracket|plate|sensor|thermostat|heating element|"
-    r"drain|tray|spout|adapter|shim|washer|bushing|bearing|collar|holder|stand only|decal|sticker|manual|voucher"
+    r"drain|tray|spout|adapter|shim|washer|bushing|bearing|collar|holder|stand only|decal|sticker|manual|voucher|pre-?order|rental|demo"
     r")\b",
     re.I,
 )
@@ -119,6 +175,53 @@ COFFEE_BRANDS = sorted(
     reverse=True,
 )
 
+OUTDOOR_BRANDS = sorted(
+    [
+        "burton", "arc'teryx", "arcteryx", "patagonia", "the north face", "north face",
+        "salomon", "atomic", "rossignol", "k2", "volkl", "blizzard", "nordica", "head",
+        "oakley", "smith", "giro", "poc", "anon", "hestra", "smartwool", "icebreaker",
+        "helly hansen", "columbia", "marmot", "outdoor research", "black diamond",
+        "osprey", "garmin", "hoka", "on running", "brooks", "altra", "merrell", "keen",
+        "yeti", "hydro flask", "stanley", "thule", "dakine", "spyder", "obermeyer",
+        "descente", "kuhl", "fjallraven", "rab", "mammut", "norrona", "flylow",
+        "topo athletic", "la sportiva", "oboz", "lowa", "saucony", "asics", "new balance",
+        "cotopaxi", "vuori", "darn tough", "buff", "petzl", "msr", "therm-a-rest", "nemo",
+    ],
+    key=len,
+    reverse=True,
+)
+
+VITAMIN_BRANDS = sorted(
+    [
+        "natural factors", "canprev", "new roots", "aor", "webber naturals", "jamieson",
+        "now foods", "now", "sisu", "thorne", "pure encapsulations", "nfh", "genestra",
+        "st. francis", "st francis", "organika", "progressive", "genuine health", "vega",
+        "garden of life", "nordic naturals", "nutrasea", "flora", "salus", "botanica",
+        "prairie naturals", "renew life", "bio-k", "enerex", "host defense", "purica",
+        "harmonic arts", "megafood", "new chapter", "nature's way", "natures way",
+        "preferred nutrition", "health first", "platinum naturals", "cyto-matrix",
+        "metagenics", "designs for health", "doctor's best", "doctors best", "life extension",
+        "jarrow", "carlson", "barlean's", "land art", "orange naturals",
+    ],
+    key=len,
+    reverse=True,
+)
+
+PET_BRANDS = sorted(
+    [
+        "orijen", "acana", "royal canin", "hill's", "hills", "purina pro plan", "pro plan",
+        "fromm", "go! solutions", "now fresh", "nutrience", "open farm", "stella & chewy",
+        "stella and chewy", "primal", "ziwi", "ziwi peak", "farmina", "wellness",
+        "natural balance", "firstmate", "first mate", "boreal", "canadian naturals",
+        "oven-baked tradition", "carna4", "weruva", "tiki cat", "tiki dog", "almo nature",
+        "instinct", "merrick", "blue buffalo", "taste of the wild", "earthborn", "kong",
+        "ruffwear", "kurgo", "earth rated", "greenies", "whimzees", "c.e.t.", "churu",
+        "inaba", "honest kitchen", "smack", "big country raw", "raw performance",
+    ],
+    key=len,
+    reverse=True,
+)
+
 BRAND_DISPLAY = {
     "skin1004": "SKIN1004",
     "cosrx": "COSRX",
@@ -148,6 +251,29 @@ BRAND_DISPLAY = {
     "kitchenaid": "KitchenAid",
     "le creuset": "Le Creuset",
     "miicoffee": "MiiCoffee",
+    "arc'teryx": "Arc'teryx",
+    "the north face": "The North Face",
+    "k2": "K2",
+    "poc": "POC",
+    "msr": "MSR",
+    "yeti": "YETI",
+    "hoka": "HOKA",
+    "asics": "ASICS",
+    "aor": "AOR",
+    "nfh": "NFH",
+    "now": "NOW Foods",
+    "canprev": "CanPrev",
+    "sisu": "SISU",
+    "bio-k": "Bio-K+",
+    "nature's way": "Nature's Way",
+    "doctor's best": "Doctor's Best",
+    "st. francis": "St. Francis Herb Farm",
+    "hill's": "Hill's",
+    "stella & chewy": "Stella & Chewy's",
+    "ziwi": "ZIWI Peak",
+    "firstmate": "FirstMate",
+    "pro plan": "Purina Pro Plan",
+    "kong": "KONG",
 }
 
 
@@ -171,9 +297,7 @@ def sb_get(path: str) -> Any:
 def sb_upsert(table: str, rows: list[dict[str, Any]], on_conflict: str, returning: bool = False) -> list[dict[str, Any]]:
     if not rows:
         return []
-    prefer = (
-        f"resolution=merge-duplicates,return={'representation' if returning else 'minimal'}"
-    )
+    prefer = f"resolution=merge-duplicates,return={'representation' if returning else 'minimal'}"
     out: list[dict[str, Any]] = []
     chunk_size = 100
     for i in range(0, len(rows), chunk_size):
@@ -191,7 +315,7 @@ def sb_upsert(table: str, rows: list[dict[str, Any]], on_conflict: str, returnin
     return out
 
 
-def fetch_shopify_catalog(name: str, base_url: str, endpoint: str, max_pages: int = 16) -> list[dict[str, Any]]:
+def fetch_shopify_catalog(name: str, base_url: str, endpoint: str, max_pages: int = 12) -> list[dict[str, Any]]:
     products: list[dict[str, Any]] = []
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     for page in range(1, max_pages + 1):
@@ -211,8 +335,63 @@ def fetch_shopify_catalog(name: str, base_url: str, endpoint: str, max_pages: in
         products.extend(batch)
         if len(batch) < 250:
             break
-        time.sleep(0.5)
+        time.sleep(0.35)
     print(f"  -> {name}: {len(products)} urun indirildi")
+    return products
+
+
+def fetch_bestbuy_coffee() -> list[dict[str, Any]]:
+    products: list[dict[str, Any]] = []
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    queries = ("Breville", "DeLonghi", "KitchenAid", "Vitamix", "Fellow coffee")
+    seen_skus: set[str] = set()
+    for q in queries:
+        for page in (1, 2):
+            url = f"https://www.bestbuy.ca/api/v2/json/search?query={quote(q)}&pageSize=100&page={page}"
+            try:
+                resp = requests.get(url, headers=headers, timeout=15)
+                if not resp.ok:
+                    break
+                data = resp.json()
+            except Exception as e:
+                print(f"  [!] Best Buy CA '{q}' p{page}: {e}")
+                break
+            batch = data.get("products") or []
+            if not batch:
+                break
+            for item in batch:
+                sku = str(item.get("sku") or "").strip()
+                if not sku or sku in seen_skus or item.get("isMarketplace"):
+                    continue
+                seen_skus.add(sku)
+                price = item.get("salePrice") or item.get("regularPrice") or 0
+                try:
+                    price_f = float(price)
+                except (TypeError, ValueError):
+                    continue
+                if price_f <= 5.0:
+                    continue
+                img = item.get("highResImage") or item.get("thumbnailImage")
+                products.append(
+                    {
+                        "vendor": q.split()[0],
+                        "title": item.get("name") or "",
+                        "handle": sku,
+                        "images": [{"src": img}] if img else [],
+                        "direct_url": f"https://www.bestbuy.ca/en-ca/product/{sku}",
+                        "variants": [
+                            {
+                                "id": sku,
+                                "sku": sku,
+                                "title": "",
+                                "price": str(round(price_f, 2)),
+                                "available": bool(item.get("isOnlineOnly") or True),
+                            }
+                        ],
+                    }
+                )
+            time.sleep(0.3)
+    print(f"  -> Best Buy Canada (Direct): {len(products)} urun indirildi")
     return products
 
 
@@ -237,6 +416,17 @@ def detect_brand(vendor: str, title: str, brand_list: list[str]) -> Optional[str
                 "tonymoly": "tony moly",
                 "snature": "s.nature",
                 "dr ceuracle": "dr. ceuracle",
+                "arcteryx": "arc'teryx",
+                "north face": "the north face",
+                "natures way": "nature's way",
+                "doctors best": "doctor's best",
+                "st francis": "st. francis",
+                "now foods": "now",
+                "hills": "hill's",
+                "stella and chewy": "stella & chewy",
+                "ziwi peak": "ziwi",
+                "first mate": "firstmate",
+                "purina pro plan": "pro plan",
             }
             return aliases.get(norm, norm)
     return None
@@ -261,6 +451,87 @@ def extract_size(text: str) -> tuple[Optional[float], str, str]:
     return val, unit_db, f"{val_str}{unit_db.lower()}"
 
 
+def extract_outdoor_size_strict(vtitle: str, title: str) -> str:
+    vt = re.sub(r"['’]s\b", "", (vtitle or "").lower())
+    t_clean = re.sub(r"['’]s\b", "", (title or "").lower())
+
+    app_pat = r"\b(xxs|x-?small|xsmall|xs|small|sml|medium|med|large|lrg|x-?large|xlarge|xxl|2xl|xxxl|3xl|one\s*size|os|s|m|l|xl)\b"
+    sm = {
+        "x-small": "xs", "xsmall": "xs", "small": "s", "sml": "s",
+        "medium": "m", "med": "m", "large": "l", "lrg": "l",
+        "x-large": "xl", "xlarge": "xl", "2xl": "xxl", "3xl": "xxxl",
+        "one size": "os",
+    }
+    m = re.search(app_pat, vt)
+    if m:
+        return sm.get(m.group(1), m.group(1))
+
+    shoe = re.search(r"(?<![a-z0-9])(0?[5-9](?:\.5)?|1[0-5](?:\.5)?)(?![a-z0-9])", vt)
+    if shoe:
+        return str(float(shoe.group(1))).rstrip("0").rstrip(".")
+
+    vol = re.search(r"\b(\d+(?:\.\d+)?)\s*(l|ml|oz)\b", f"{t_clean} {vt}")
+    if vol:
+        v = float(vol.group(1))
+        vs = str(int(v)) if v.is_integer() else f"{v:.1f}"
+        return f"{vs}{vol.group(2)}"
+
+    return "nosize"
+
+
+def extract_vit_spec(t_low: str) -> tuple[str, Optional[float], str]:
+    dose = re.search(r"(\d+(?:\.\d+)?)\s*(mg|mcg|iu|billion)\b", t_low)
+    cnt = re.search(
+        r"(\d+(?:\.\d+)?)\s*(v?caps?|capsules?|softgels?|sgels?|tablets?|tabs?|gummies|lozenges|chews|ml|g|l)\b",
+        t_low,
+    )
+    d_str = f"{dose.group(1)}{dose.group(2)}" if dose else "nodose"
+    c_str = "nocnt"
+    sval: Optional[float] = 1.0
+    sunit = "unit"
+    if cnt:
+        val = float(cnt.group(1))
+        u = cnt.group(2)
+        if u.startswith(("vc", "cap")):
+            u = "cap"
+        elif u.startswith(("soft", "sgel")):
+            u = "sgel"
+        elif u.startswith("tab"):
+            u = "tab"
+        elif u == "ml":
+            sval, sunit = val, "mL"
+        elif u == "g":
+            sval, sunit = val, "g"
+        c_str = f"{cnt.group(1)}{u}"
+    return f"{d_str}|{c_str}", sval, sunit
+
+
+def extract_pet_locks(t_low: str) -> tuple[str, Optional[float], str]:
+    pet = "any"
+    if re.search(r"\b(kitten|cat|feline)\b", t_low):
+        pet = "cat"
+    elif re.search(r"\b(puppy|dog|canine)\b", t_low):
+        pet = "dog"
+    wt = re.search(r"(\d+(?:\.\d+)?)\s*(kg|lb|lbs|g|oz|ml)\b", t_low)
+    w_str = "nowt"
+    sval: Optional[float] = 1.0
+    sunit = "unit"
+    if wt:
+        val = float(wt.group(1))
+        u = wt.group(2)
+        if u == "lbs":
+            u = "lb"
+        if u == "kg":
+            sval, sunit = val * 1000.0, "g"
+        elif u == "g":
+            sval, sunit = val, "g"
+        elif u == "ml":
+            sval, sunit = val, "mL"
+        val_s = str(int(val)) if val.is_integer() else f"{val:.1f}"
+        w_str = f"{val_s}{u}"
+    return f"{pet}|{w_str}", sval, sunit
+
+
 def slugify(text: str, max_len: int = 85) -> str:
     s = text.lower()
     s = s.replace("&", "and").replace("'", "").replace("’", "")
@@ -281,13 +552,14 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
     full = f"{title} {vtitle or ''}"
     if SKIP_WORDS.search(full):
         return None
+    t_low = full.lower()
 
     if mode == "kbeauty":
         brand = detect_brand(vendor, full, KBEAUTY_BRANDS)
         if not brand:
             return None
         size_val, size_unit, size_key = extract_size(full)
-        t = full.lower().replace(brand, " ")
+        t = t_low.replace(brand, " ")
         t = re.sub(r"\d+(?:\.\d+)?\s*(ml|g|oz|l|pcs|pc|sheets|pads|ea)\b", " ", t)
         t = re.sub(r"[^a-z0-9]+", " ", t)
         stop = {
@@ -299,45 +571,122 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
         if len(tokens) < 2:
             return None
-        key = f"{brand}|{' '.join(tokens[:6])}|{size_key}"
-        return key, brand, size_val, size_unit
+        return f"{brand}|{' '.join(tokens[:6])}|{size_key}", brand, size_val, size_unit
 
-    brand = detect_brand(vendor, full, COFFEE_BRANDS)
+    if mode == "coffee":
+        brand = detect_brand(vendor, full, COFFEE_BRANDS)
+        if not brand:
+            return None
+        color_patterns = [
+            ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox)\b"),
+            ("black", r"\b(matte\s*black|thunder\s*black|black|noir)\b"),
+            ("white", r"\b(matte\s*white|polar\s*white|white|blanc)\b"),
+            ("red", r"\b(cherry\s*red|red|crimson|burgundy|flame)\b"),
+            ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite)\b"),
+            ("blue", r"\b(blue|navy|cobalt|teal|turquoise|indigo)\b"),
+            ("green", r"\b(green|olive|forest|sage|mint)\b"),
+            ("yellow", r"\b(yellow|gold|brass|copper|bronze)\b"),
+            ("pink", r"\b(pink|rose|coral)\b"),
+            ("brown", r"\b(chocolate|brown|espresso\s*brown|walnut|oak|wood|tan|cocoa)\b"),
+            ("beige", r"\b(beige|cream|sand|ivory)\b"),
+        ]
+        color_key = "nocolor"
+        for cname, pat in color_patterns:
+            if re.search(pat, t_low):
+                color_key = cname
+                break
+        t = t_low.replace(brand, " ")
+        t = re.sub(r"[^a-z0-9]+", " ", t)
+        stop = {
+            "the", "and", "for", "with", "of", "in", "by", "coffee", "espresso",
+            "machine", "electric", "black", "white", "silver", "stainless", "steel",
+            "chrome", "inox", "red", "cherry", "grey", "gray", "industrial", "blue",
+            "green", "yellow", "pink", "beige", "cream", "thunder", "polar", "chocolate",
+            "brown", "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
+        }
+        tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
+        if len(tokens) < 2:
+            return None
+        return f"{brand}|{' '.join(tokens[:5])}|{color_key}", brand, 1.0, "unit"
+
+    if mode == "outdoor":
+        brand = detect_brand(vendor, full, OUTDOOR_BRANDS)
+        if not brand:
+            return None
+        clean_full = re.sub(r"['’]s\b", "", t_low)
+        if re.search(r"\b(women|womens|woman|ladies|wmns)\b", clean_full):
+            gender = "w"
+        elif re.search(r"\b(men|mens|man)\b", clean_full):
+            gender = "m"
+        elif re.search(r"\b(kids|kid|youth|junior|jr|toddler|boys|girls)\b", clean_full):
+            gender = "k"
+        else:
+            gender = "u"
+        size = extract_outdoor_size_strict(vtitle, title)
+        tiers = []
+        if re.search(r"\b(long\s*sleeve|ls)\b", clean_full):
+            tiers.append("ls")
+        if re.search(r"\b(short\s*sleeve|ss)\b", clean_full):
+            tiers.append("ss")
+        for kw in ("pro", "gtx", "gore-tex", "goretex", "lt", "ar", "sv", "sl", "insulated", "down", "hoody", "hoodie", "vest", "mid", "low", "wide"):
+            if re.search(r"\b" + re.escape(kw) + r"\b", clean_full):
+                tiers.append("gtx" if kw in ("gore-tex", "goretex") else ("hoody" if kw == "hoodie" else kw))
+        tier_str = "+".join(sorted(set(tiers))) if tiers else "std"
+
+        t_base = re.sub(r"['’]s\b", "", title.lower())
+        t_base = re.sub(r"\bx\d{7,}\b", " ", t_base)
+        t_base = t_base.replace(brand, " ")
+        t_base = re.sub(r"[^a-z0-9]+", " ", t_base)
+        stop = {
+            "the", "and", "for", "with", "of", "in", "by", "default", "title",
+            "2024", "2025", "2026", "2027", "2028", "men", "mens", "women", "womens",
+            "kids", "youth", "past", "season", "sale", "new", "arrival",
+            "long", "short", "sleeve", "ls", "ss",
+        }
+        tokens = sorted(set(w for w in t_base.split() if len(w) > 1 and w not in stop and w != brand))
+        if len(tokens) < 2:
+            return None
+        return f"{brand}|{' '.join(tokens[:4])}|{gender}|{size}|{tier_str}", brand, 1.0, "unit"
+
+    if mode == "vitamins":
+        brand = detect_brand(vendor, full, VITAMIN_BRANDS)
+        if not brand:
+            return None
+        spec, sval, sunit = extract_vit_spec(t_low)
+        if spec == "nodose|nocnt":
+            return None
+        t = t_low.replace(brand, " ")
+        t = re.sub(r"\d+(?:\.\d+)?\s*(mg|mcg|iu|billion|v?caps?|capsules?|softgels?|sgels?|tablets?|tabs?|ml|g|l)\b", " ", t)
+        t = re.sub(r"[^a-z0-9]+", " ", t)
+        stop = {
+            "the", "and", "for", "with", "of", "in", "by", "default", "title", "bonus",
+            "veggie", "vegetarian", "vegan", "organic", "natural", "canada", "formula",
+            "extra", "strength", "daily", "supplement", "bottle",
+        }
+        tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
+        if len(tokens) < 2:
+            return None
+        return f"{brand}|{' '.join(tokens[:5])}|{spec}", brand, sval, sunit
+
+    # pet
+    brand = detect_brand(vendor, full, PET_BRANDS)
     if not brand:
         return None
-    t_low = full.lower()
-    color_patterns = [
-        ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox)\b"),
-        ("black", r"\b(matte\s*black|thunder\s*black|black|noir)\b"),
-        ("white", r"\b(matte\s*white|polar\s*white|white|blanc)\b"),
-        ("red", r"\b(cherry\s*red|red|crimson|burgundy|flame)\b"),
-        ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite)\b"),
-        ("blue", r"\b(blue|navy|cobalt|teal|turquoise|indigo)\b"),
-        ("green", r"\b(green|olive|forest|sage|mint)\b"),
-        ("yellow", r"\b(yellow|gold|brass|copper|bronze)\b"),
-        ("pink", r"\b(pink|rose|coral)\b"),
-        ("brown", r"\b(chocolate|brown|espresso\s*brown|walnut|oak|wood|tan|cocoa)\b"),
-        ("beige", r"\b(beige|cream|sand|ivory)\b"),
-    ]
-    color_key = "nocolor"
-    for cname, pat in color_patterns:
-        if re.search(pat, t_low):
-            color_key = cname
-            break
+    locks, sval, sunit = extract_pet_locks(t_low)
+    if "|nowt" in locks:
+        return None
     t = t_low.replace(brand, " ")
+    t = re.sub(r"\d+(?:\.\d+)?\s*(kg|lb|lbs|g|oz|ml)\b", " ", t)
     t = re.sub(r"[^a-z0-9]+", " ", t)
     stop = {
-        "the", "and", "for", "with", "of", "in", "by", "coffee", "espresso",
-        "machine", "electric", "black", "white", "silver", "stainless", "steel",
-        "chrome", "inox", "red", "cherry", "grey", "gray", "industrial", "blue",
-        "green", "yellow", "pink", "beige", "cream", "thunder", "polar", "chocolate",
-        "brown", "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
+        "the", "and", "for", "with", "of", "in", "by", "default", "title",
+        "food", "dry", "wet", "canned", "recipe", "formula", "diet", "dog", "cat",
+        "dogs", "cats", "canine", "feline", "bag", "pouch", "can", "canada",
     }
     tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
     if len(tokens) < 2:
         return None
-    key = f"{brand}|{' '.join(tokens[:5])}|{color_key}"
-    return key, brand, 1.0, "unit"
+    return f"{brand}|{' '.join(tokens[:5])}|{locks}", brand, sval, sunit
 
 
 def record_daily_history(listing_ids_and_prices: list[tuple[str, float]]) -> int:
@@ -381,23 +730,35 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
         return
 
     by_key: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    max_pages = int(cluster.get("max_pages", 12))
+
+    sources: list[tuple[str, str, str, list[dict[str, Any]]]] = []
     for store_slug, store_name, base_url, endpoint in cluster["stores"]:
         if store_slug not in store_map_db:
             print(f"  [!] Magaza Supabase'de yok: {store_slug} — atlaniyor.")
             continue
-        catalog = fetch_shopify_catalog(store_name, base_url, endpoint)
+        catalog = fetch_shopify_catalog(store_name, base_url, endpoint, max_pages=max_pages)
+        sources.append((store_slug, store_name, base_url, catalog))
+
+    if cluster.get("include_bestbuy") and "best-buy-ca" in store_map_db:
+        sources.append(("best-buy-ca", "Best Buy Canada", "https://www.bestbuy.ca", fetch_bestbuy_coffee()))
+
+    min_price = 5.0 if cluster["mode"] == "outdoor" else 2.0
+
+    for store_slug, store_name, base_url, catalog in sources:
         for p in catalog:
             vendor = p.get("vendor") or ""
             title = p.get("title") or ""
             handle = p.get("handle") or ""
             images = p.get("images") or []
             img_url = images[0].get("src") if images else None
+            direct_url = p.get("direct_url")
             for v in (p.get("variants") or []):
                 try:
                     price = float(v.get("price") or "0")
                 except ValueError:
                     continue
-                if price <= 1.5:
+                if price <= min_price:
                     continue
                 avail = bool(v.get("available"))
                 vtitle = v.get("title") or ""
@@ -407,6 +768,19 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
                 if not parsed:
                     continue
                 key, brand_key, size_val, size_unit = parsed
+                if direct_url:
+                    prod_url = direct_url
+                else:
+                    public_base = (
+                        "https://natvd.com"
+                        if store_slug == "natural-vitamin-direct"
+                        else base_url
+                    )
+                    prod_url = (
+                        f"{public_base}/products/{handle}?variant={v['id']}"
+                        if v.get("id") and vtitle
+                        else f"{public_base}/products/{handle}"
+                    )
                 entry = {
                     "store_slug": store_slug,
                     "store_name": store_name,
@@ -416,11 +790,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
                     "price": round(price, 2),
                     "in_stock": avail,
                     "sku": (v.get("sku") or "").strip()[:80] or None,
-                    "url": (
-                        f"{base_url}/products/{handle}?variant={v['id']}"
-                        if v.get("id") and vtitle
-                        else f"{base_url}/products/{handle}"
-                    ),
+                    "url": prod_url,
                     "image_url": img_url,
                     "size_val": size_val,
                     "size_unit": size_unit,
@@ -447,7 +817,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
     product_rows: list[dict[str, Any]] = []
     key_to_slug: dict[str, str] = {}
     used_slugs: set[str] = set()
-    prefix = "kb" if cluster["mode"] == "kbeauty" else "cf"
+    prefix = cluster["prefix"]
 
     for k, smap in matched:
         entries = list(smap.values())
@@ -513,8 +883,8 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
 def main() -> None:
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("HATA: SUPABASE_URL veya SUPABASE_SERVICE_ROLE_KEY tanimli degil.")
-    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON (FAZ 2 - 13 MAGAZA) ===")
-    stores = sb_get("stores?select=id,slug,name,free_shipping_threshold_cad,flat_shipping_cad")
+    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON (FAZ 3 - 31 SHOPIFY + BEST BUY CA) ===")
+    stores = sb_get("stores?select=id,slug,name,free_shipping_threshold_cad")
     cats = sb_get("categories?select=id,slug")
     store_map_db = {s["slug"]: s for s in stores}
     cat_map_db = {c["slug"]: c["id"] for c in cats}
