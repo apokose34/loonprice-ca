@@ -1,12 +1,14 @@
 """
 LoonPrice.com - Faz 2 Acik Kanada Magaza Kesif Testi (SADECE OKUMA / $0)
 ========================================================================
-Veritabanina HIC dokunmaz. Yeni Kanada Shopify magazalarinin /products.json
-(ve /collections/all/products.json) acikligini ve Best Buy Canada API
-kapsamini test eder.
+Sadece Python standart kutuphanesini kullanir (ek paket gerekmez).
+Veritabanina HIC dokunmaz.
 """
 
-import requests
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -38,17 +40,24 @@ CANDIDATES = [
 ]
 
 
+def fetch_json(url: str, timeout: int = 12):
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
 def test_shopify(name: str, cat: str, base_url: str) -> None:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     last_err = "bilinmiyor"
     for ep in ("/products.json?limit=5", "/collections/all/products.json?limit=5"):
         url = f"{base_url}{ep}"
         try:
-            r = requests.get(url, headers=headers, timeout=12)
-            if r.status_code != 200:
-                last_err = f"HTTP {r.status_code}"
+            status, data = fetch_json(url)
+            if status != 200:
+                last_err = f"HTTP {status}"
                 continue
-            data = r.json()
             prods = data.get("products") or []
             if not prods:
                 last_err = "bos liste"
@@ -64,6 +73,8 @@ def test_shopify(name: str, cat: str, base_url: str) -> None:
                 f"price={bool(price)} avail={avail} img={img} | ornek: {title} (${price})"
             )
             return
+        except urllib.error.HTTPError as e:
+            last_err = f"HTTP {e.code}"
         except Exception as e:
             last_err = str(e)[:60]
     print(f"[KAPALI/YOK] {name} ({cat}) | {last_err}")
@@ -71,17 +82,17 @@ def test_shopify(name: str, cat: str, base_url: str) -> None:
 
 def test_bestbuy_queries() -> None:
     print("\n=== BEST BUY CANADA API KAPSAM TESTI ($0) ===")
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     for q in ("Breville espresso", "DeLonghi espresso", "Fellow coffee", "Dyson", "Shark", "Garmin"):
-        url = f"https://www.bestbuy.ca/api/v2/json/search?query={requests.utils.quote(q)}&pageSize=10"
+        url = f"https://www.bestbuy.ca/api/v2/json/search?query={urllib.parse.quote(q)}&pageSize=10"
         try:
-            r = requests.get(url, headers=headers, timeout=12)
-            if r.status_code == 200:
-                data = r.json()
+            status, data = fetch_json(url)
+            if status == 200:
                 total = data.get("total", 0)
                 print(f"[ACIK [OK]] Best Buy CA '{q}' -> {total} urun")
             else:
-                print(f"[KAPALI] Best Buy CA '{q}' -> HTTP {r.status_code}")
+                print(f"[KAPALI] Best Buy CA '{q}' -> HTTP {status}")
+        except urllib.error.HTTPError as e:
+            print(f"[KAPALI] Best Buy CA '{q}' -> HTTP {e.code}")
         except Exception as e:
             print(f"[HATA] Best Buy CA '{q}' -> {str(e)[:60]}")
 
