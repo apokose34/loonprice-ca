@@ -25,7 +25,7 @@ function getSupabaseConfig() {
 
 module.exports = async (req, res) => {
   try {
-    let html = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
+    let html = fs.readFileSync(path.join(process.cwd(), "main.html"), "utf8");
     const reqUrl = new URL(req.url, "https://www.loonprice.com");
     const slug = (reqUrl.searchParams.get("product") || "").trim();
 
