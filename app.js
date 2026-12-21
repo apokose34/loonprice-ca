@@ -88,8 +88,6 @@ function groupByProduct(rows) {
       }
       const priceDiff = Number(a.current_price_cad) - Number(b.current_price_cad);
       if (Math.abs(priceDiff) >= 0.01) return priceDiff;
-      const shipDiff = Number(a.shipping_cost_cad) - Number(b.shipping_cost_cad);
-      if (Math.abs(shipDiff) >= 0.01) return shipDiff;
       return String(a.store_name).localeCompare(String(b.store_name));
     });
     const inStockListings = p.listings.filter((l) => l.in_stock);
@@ -204,11 +202,11 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD), with shipping cost breaking ties—completely unbiased and transparent. Shipping fees and free-shipping thresholds are shown separately on every listing.";
+      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
   } else {
     title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
-      "<strong>Affiliate Disclosure:</strong> LoonPrice is an independent Canadian price comparison service and may earn a commission from qualifying purchases made through retailer links, at no extra cost to you. Rankings remain strictly sorted by lowest in-stock item price (CAD), with shipping cost breaking ties.<br><br><strong>Privacy:</strong> LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch.";
+      "<strong>Affiliate Disclosure:</strong> LoonPrice is an independent Canadian price comparison service and may earn a commission from qualifying purchases made through retailer links, at no extra cost to you. Rankings remain strictly sorted by lowest in-stock item price (CAD).<br><br><strong>Privacy:</strong> LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch.";
   }
   document.getElementById("infoModal").classList.remove("hidden");
 };
@@ -414,15 +412,13 @@ function renderProducts() {
           <div class="price-box">
             <div class="best-price">$${Number(p.best.current_price_cad).toFixed(2)} CAD</div>
             <div class="best-store">${p.bestTies.length > 1 ? "Tied at" : "Best at"} <strong>${p.bestStoreLabel}</strong></div>
-            <div style="font-size:12px;color:${Number(p.best.shipping_cost_cad) === 0 ? "#15803d" : "#64748b"};margin-top:2px;">${
-              Number(p.best.shipping_cost_cad) === 0
-                ? (p.best.free_shipping_threshold_cad && Number(p.best.current_price_cad) < Number(p.best.free_shipping_threshold_cad)
-                    ? `Free shipping over $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}`
-                    : "Free shipping")
-                : (p.best.free_shipping_threshold_cad
-                    ? `+ $${Number(p.best.shipping_cost_cad).toFixed(2)} ship (free $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}+)`
-                    : `+ $${Number(p.best.shipping_cost_cad).toFixed(2)} shipping`)
-            }</div>
+            ${
+              p.best.free_shipping_threshold_cad != null
+                ? Number(p.best.current_price_cad) >= Number(p.best.free_shipping_threshold_cad)
+                  ? `<div style="font-size:12px;color:#15803d;margin-top:2px;">Free shipping</div>`
+                  : `<div style="font-size:12px;color:#64748b;margin-top:2px;">Free shipping $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}+</div>`
+                : ""
+            }
             <div>${unitPill}${savingsBadge}${lowBadge}</div>
           </div>
           <button class="btn-primary" style="width:100%;margin-top:10px;" onclick="openProductModal('${p.product_id}')">
@@ -522,10 +518,11 @@ function ensureMobileTableStyles() {
         font-size: 0.82rem !important;
         white-space: nowrap;
       }
-      #productModal table tbody td.lp-cell-total {
+      #productModal table tbody td.lp-cell-price {
         grid-column: 1 / 2;
         grid-row: 2;
-        font-size: 0.92rem;
+        font-size: 0.95rem;
+        font-weight: 700;
         color: #0f172a;
       }
       #productModal table tbody td.lp-cell-ship {
@@ -533,24 +530,19 @@ function ensureMobileTableStyles() {
         grid-row: 2;
         justify-self: end;
         color: #475569;
+        font-size: 0.82rem;
       }
-      #productModal table tbody td.lp-cell-price {
+      #productModal table tbody td.lp-cell-unit {
         grid-column: 1 / 2;
         grid-row: 3;
         color: #64748b;
         font-size: 0.8rem;
       }
-      #productModal table tbody td.lp-cell-unit {
+      #productModal table tbody td.lp-cell-stock {
         grid-column: 2 / 3;
         grid-row: 3;
         justify-self: end;
-        color: #64748b;
         font-size: 0.8rem;
-      }
-      #productModal table tbody td.lp-cell-stock {
-        grid-column: 1 / 3;
-        grid-row: 4;
-        font-size: 0.78rem;
         font-weight: 600;
       }
     }
@@ -587,26 +579,36 @@ window.openProductModal = async function (productId) {
     </div>
   `;
 
+  const modalThead = document.querySelector("#productModal .compare-table thead");
+  if (modalThead) {
+    modalThead.innerHTML = `
+      <tr>
+        <th>Retailer</th>
+        <th>Price (CAD)</th>
+        <th>Free Shipping</th>
+        <th>Per 100 mL/g</th>
+        <th>Status</th>
+        <th></th>
+      </tr>`;
+  }
+
   document.getElementById("modalTableBody").innerHTML = product.listings
     .map(
-      (l, idx) => `
+      (l) => `
       <tr>
         <td class="lp-cell-store"><strong>${l.store_name}</strong> ${
           l.in_stock && Math.abs(Number(l.current_price_cad) - Number(product.best.current_price_cad)) < 0.01
             ? `<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">${product.bestTies.length > 1 ? "Tied Best" : "Best"}</span>`
             : ""
         }</td>
-        <td class="lp-cell-price"><span class="mobile-only-lbl" style="display:none;">Item: </span>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
+        <td class="lp-cell-price"><strong>$${Number(l.current_price_cad).toFixed(2)} CAD</strong></td>
         <td class="lp-cell-ship">${
-          Number(l.shipping_cost_cad) === 0
-            ? (l.free_shipping_threshold_cad && Number(l.current_price_cad) < Number(l.free_shipping_threshold_cad)
-                ? `Free over $${Number(l.free_shipping_threshold_cad).toFixed(0)}`
-                : "Free Shipping")
-            : (l.free_shipping_threshold_cad
-                ? `Ship: $${Number(l.shipping_cost_cad).toFixed(2)} (Free $${Number(l.free_shipping_threshold_cad).toFixed(0)}+)`
-                : `Ship: $${Number(l.shipping_cost_cad).toFixed(2)}`)
+          l.free_shipping_threshold_cad != null
+            ? Number(l.current_price_cad) >= Number(l.free_shipping_threshold_cad)
+              ? `<span style="color:#15803d;font-weight:600;">Free Shipping</span>`
+              : `Free $${Number(l.free_shipping_threshold_cad).toFixed(0)}+`
+            : "See store"
         }</td>
-        <td class="lp-cell-total"><strong>$${Number(l.total_price_cad).toFixed(2)} CAD</strong></td>
         <td class="lp-cell-unit">${l.unit_price_per_100_cad ? `$${Number(l.unit_price_per_100_cad).toFixed(2)} / 100` : "—"}</td>
         <td class="lp-cell-stock" style="color:${l.in_stock ? "#15803d" : "#b91c1c"};font-weight:600;">${l.in_stock ? "In Stock" : "Out of Stock"}</td>
         <td class="lp-cell-cta"><a class="btn-primary" href="${l.target_url}" target="_blank" rel="noopener noreferrer" onclick="logStoreClick('${product.product_id}','${product.slug}','${l.store_name}')">Visit Store</a></td>
