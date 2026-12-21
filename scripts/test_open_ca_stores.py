@@ -1,171 +1,93 @@
-import json
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
+"""
+LoonPrice.com - Faz 2 Acik Kanada Magaza Kesif Testi (SADECE OKUMA / $0)
+========================================================================
+Veritabanina HIC dokunmaz. Yeni Kanada Shopify magazalarinin /products.json
+(ve /collections/all/products.json) acikligini ve Best Buy Canada API
+kapsamini test eder.
+"""
+
+import requests
 
 USER_AGENT = (
-    "Mozilla/5.0 (compatible; LoonPriceBot/1.0; +https://www.loonprice.com)"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-SHOPIFY_CANDIDATES = [
-    ("Healthy Planet Canada", "beauty-wellness", "https://www.healthyplanetcanada.com/products.json?limit=5"),
-    ("NaturaMarket", "beauty-wellness", "https://naturamarket.ca/products.json?limit=5"),
-    ("Mikaela Beauty", "beauty-skincare", "https://www.mikaela-beauty.com/products.json?limit=5"),
-    ("Sukoshi Mart", "beauty-skincare", "https://sukoshimart.com/products.json?limit=5"),
-    ("The Detox Market CA", "beauty-skincare", "https://www.thedetoxmarket.ca/products.json?limit=5"),
-    ("Kiyoko Beauty", "beauty-skincare", "https://kiyokobeauty.com/products.json?limit=5"),
-    ("BeautySense CA", "beauty-skincare", "https://www.beautysense.ca/products.json?limit=5"),
-    ("Socialite Beauty", "beauty-skincare", "https://www.socialitebeauty.ca/products.json?limit=5"),
-    ("iDrinkCoffee.com", "coffee-appliances", "https://idrinkcoffee.com/products.json?limit=5"),
-    ("ECS Coffee", "coffee-appliances", "https://ecscoffee.com/products.json?limit=5"),
-    ("Eight Ounce Coffee", "coffee-appliances", "https://eightouncecoffee.ca/products.json?limit=5"),
-    ("Whole Latte Love CA", "coffee-appliances", "https://www.wholelattelove.ca/products.json?limit=5"),
-    ("Kitchen Stuff Plus", "coffee-appliances", "https://www.kitchenstuffplus.com/products.json?limit=5"),
-    ("Running Room CA", "outdoor-fitness", "https://ca.shop.runningroom.com/products.json?limit=5"),
-    ("Valhalla Pure (VPO)", "outdoor-fitness", "https://vpo.ca/products.json?limit=5"),
-    ("Altitude Sports", "outdoor-fitness", "https://www.altitude-sports.com/products.json?limit=5"),
-    ("MEC", "outdoor-fitness", "https://www.mec.ca/products.json?limit=5"),
+CANDIDATES = [
+    # K-Beauty / Skincare / Clean Beauty (Kanada)
+    ("Chuusi CA", "beauty-skincare", "https://www.chuusi.ca"),
+    ("PinknBlossom CA", "beauty-skincare", "https://pinknblossom.com"),
+    ("The KShop CA", "beauty-skincare", "https://thekshop.ca"),
+    ("Skin.to CA", "beauty-skincare", "https://skin.to"),
+    ("Oceanbuy CA", "beauty-skincare", "https://oceanbuy.ca"),
+    ("Etiket CA", "beauty-skincare", "https://etiket.ca"),
+    ("The Detox Market CA", "beauty-skincare", "https://www.thedetoxmarket.ca"),
+    ("Gee Beauty CA", "beauty-skincare", "https://geebeauty.ca"),
+    # Coffee & Kitchen Appliances (Kanada)
+    ("Coffee Addicts CA", "home-coffee-appliances", "https://coffeeaddicts.ca"),
+    ("Cafe Fabrique CA", "home-coffee-appliances", "https://cafefabrique.com"),
+    ("Kitchen Barista CA", "home-coffee-appliances", "https://kitchenbarista.com"),
+    ("Consiglios Kitchenware CA", "home-coffee-appliances", "https://www.consiglioskitchenware.com"),
+    ("Espresso Planet CA", "home-coffee-appliances", "https://www.espressoplanet.com"),
+    # Outdoor & Fitness (Kanada - 4. kategori adayi)
+    ("The Last Hunt CA", "outdoor-fitness", "https://www.thelasthunt.com"),
+    ("Breathe Outdoors CA", "outdoor-fitness", "https://breatheoutdoors.ca"),
+    ("Skiis & Biikes CA", "outdoor-fitness", "https://skiisandbiikes.com"),
+    ("Monod Sports CA", "outdoor-fitness", "https://www.monodsports.com"),
+    ("Wilderness Supply CA", "outdoor-fitness", "https://www.wildernesssupply.ca"),
 ]
 
 
-def fetch_json(url, timeout=15, extra_headers=None):
-    headers = {
-        "User-Agent": USER_AGENT,
-        "Accept": "application/json,text/plain,*/*",
-        "Accept-Language": "en-CA,en;q=0.9",
-    }
-    if extra_headers:
-        headers.update(extra_headers)
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        status = resp.getcode()
-        raw = resp.read().decode("utf-8", errors="replace")
-        return status, json.loads(raw)
-
-
-def test_shopify_store(name, category, url):
-    result = {
-        "name": name,
-        "category": category,
-        "url": url,
-        "status": None,
-        "ok": False,
-        "count": 0,
-        "has_price": False,
-        "has_sku": False,
-        "has_barcode": False,
-        "has_availability": False,
-        "has_image": False,
-        "sample_title": "",
-        "sample_vendor": "",
-        "sample_price": "",
-        "error": "",
-    }
-    try:
-        status, data = fetch_json(url)
-        result["status"] = status
-        products = data.get("products") if isinstance(data, dict) else None
-        if not isinstance(products, list) or len(products) == 0:
-            result["error"] = "JSON valid ama 'products' listesi bos"
-            return result
-
-        result["count"] = len(products)
-        p0 = products[0]
-        variants = p0.get("variants") or []
-        v0 = variants[0] if variants else {}
-
-        result["has_price"] = any(
-            (v.get("price") not in (None, "", "0.00"))
-            for p in products
-            for v in (p.get("variants") or [])
-        )
-        result["has_sku"] = any(
-            bool((v.get("sku") or "").strip())
-            for p in products
-            for v in (p.get("variants") or [])
-        )
-        result["has_barcode"] = any(
-            bool((v.get("barcode") or "").strip())
-            for p in products
-            for v in (p.get("variants") or [])
-        )
-        result["has_availability"] = any(
-            isinstance(v.get("available"), bool)
-            for p in products
-            for v in (p.get("variants") or [])
-        )
-        result["has_image"] = any(bool(p.get("images")) for p in products)
-        result["sample_title"] = str(p0.get("title") or "")[:65]
-        result["sample_vendor"] = str(p0.get("vendor") or "")[:30]
-        result["sample_price"] = str(v0.get("price") or "")
-        result["ok"] = result["has_price"]
-        return result
-    except urllib.error.HTTPError as e:
-        result["status"] = e.code
-        result["error"] = f"HTTP {e.code}"
-    except Exception as e:
-        result["error"] = str(e)[:80]
-    return result
-
-
-def test_bestbuy_coffee_api():
-    query = urllib.parse.quote("Breville espresso")
-    url = f"https://www.bestbuy.ca/api/v2/json/search?categoryid=&currentRegion=ON&include=facets%2C%20redirects&lang=en-CA&page=1&pageSize=5&path=&query={query}&exp=&sortBy=relevance&sortDir=desc"
-    try:
-        status, data = fetch_json(
-            url,
-            extra_headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                ),
-                "Referer": "https://www.bestbuy.ca/en-ca",
-            },
-        )
-        prods = data.get("products") or []
-        print("\n=== BEST BUY CANADA (COFFEE API KONTROL) ===")
-        print(f"HTTP {status} | Bulunan: {len(prods)} / Toplam eslesme: {data.get('total', '?')}")
-        for p in prods[:3]:
+def test_shopify(name: str, cat: str, base_url: str) -> None:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    last_err = "bilinmiyor"
+    for ep in ("/products.json?limit=5", "/collections/all/products.json?limit=5"):
+        url = f"{base_url}{ep}"
+        try:
+            r = requests.get(url, headers=headers, timeout=12)
+            if r.status_code != 200:
+                last_err = f"HTTP {r.status_code}"
+                continue
+            data = r.json()
+            prods = data.get("products") or []
+            if not prods:
+                last_err = "bos liste"
+                continue
+            p0 = prods[0]
+            v0 = (p0.get("variants") or [{}])[0]
+            price = v0.get("price")
+            avail = "available" in v0
+            img = bool(p0.get("images"))
+            title = (p0.get("title") or "")[:55]
             print(
-                f"  - {p.get('name', '')[:60]} | ${p.get('salePrice')} CAD | "
-                f"SKU: {p.get('sku')} | Model: {p.get('modelNumber') or 'yok'}"
+                f"[ACIK [OK]] {name} ({cat}) | {ep.split('?')[0]} | "
+                f"price={bool(price)} avail={avail} img={img} | ornek: {title} (${price})"
             )
-    except Exception as e:
-        print(f"\n=== BEST BUY CANADA (COFFEE API KONTROL) HATA: {e} ===")
+            return
+        except Exception as e:
+            last_err = str(e)[:60]
+    print(f"[KAPALI/YOK] {name} ({cat}) | {last_err}")
 
 
-def main():
-    print("=== LOONPRICE ACIK KANADA MAGAZA KESIF TESTI (SADECE OKUMA / DB DEGISIKLIGI YOK) ===")
-    results = []
-    for name, category, url in SHOPIFY_CANDIDATES:
-        r = test_shopify_store(name, category, url)
-        results.append(r)
-        badge = "ACIK [OK]" if r["ok"] else "KAPALI/YOK"
-        print(
-            f"[{badge}] {r['name']} ({r['category']}) | HTTP {r['status']} | "
-            f"price={r['has_price']} sku={r['has_sku']} barcode={r['has_barcode']} "
-            f"avail={r['has_availability']} img={r['has_image']} | "
-            f"{('ornek: ' + r['sample_vendor'] + ' - ' + r['sample_title'] + ' ($' + r['sample_price'] + ')') if r['ok'] else r['error']}"
-        )
-        time.sleep(0.5)
-
-    ok_stores = [r for r in results if r["ok"]]
-    print("\n=== OZET ===")
-    print(f"Test edilen Shopify/JSON aday magaza: {len(results)}")
-    print(f"100% acik ve fiyat donen ($0 API): {len(ok_stores)}")
-    for r in ok_stores:
-        flags = []
-        if r["has_sku"]:
-            flags.append("SKU")
-        if r["has_barcode"]:
-            flags.append("BARCODE")
-        if r["has_availability"]:
-            flags.append("STOK")
-        print(f"  + {r['name']} [{r['category']}] ({', '.join(flags) or 'sadece fiyat'})")
-
-    test_bestbuy_coffee_api()
+def test_bestbuy_queries() -> None:
+    print("\n=== BEST BUY CANADA API KAPSAM TESTI ($0) ===")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    for q in ("Breville espresso", "DeLonghi espresso", "Fellow coffee", "Dyson", "Shark", "Garmin"):
+        url = f"https://www.bestbuy.ca/api/v2/json/search?query={requests.utils.quote(q)}&pageSize=10"
+        try:
+            r = requests.get(url, headers=headers, timeout=12)
+            if r.status_code == 200:
+                data = r.json()
+                total = data.get("total", 0)
+                print(f"[ACIK [OK]] Best Buy CA '{q}' -> {total} urun")
+            else:
+                print(f"[KAPALI] Best Buy CA '{q}' -> HTTP {r.status_code}")
+        except Exception as e:
+            print(f"[HATA] Best Buy CA '{q}' -> {str(e)[:60]}")
 
 
 if __name__ == "__main__":
-    main()
+    print("=== LOONPRICE FAZ 2 ACIK KANADA MAGAZA KESIF TESTI (SADECE OKUMA / $0) ===")
+    for name, cat, base_url in CANDIDATES:
+        test_shopify(name, cat, base_url)
+    test_bestbuy_queries()
