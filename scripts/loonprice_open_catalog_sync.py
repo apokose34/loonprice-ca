@@ -1,3 +1,21 @@
+"""
+LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API)
+=================================================================
+Downloads live catalogs from verified open Canadian Shopify stores:
+  - K-Beauty / Skincare: Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty
+  - Coffee & Appliances: Eight Ounce Coffee, Whole Latte Love CA, ECS Coffee
+
+Strict quality guards:
+  - Rejects refurbished, bundles, kits, minis, samples, refills, and spare parts
+  - Detects canonical brand from vendor + title (handles internal vendor codes like VC-B001)
+  - Extracts normalized size (mL / g / unit)
+  - Enforces exact color matching on coffee machines/appliances (no Black vs Stainless Steel mixups)
+  - Preserves exact Shopify ?variant=<id> URLs for multi-variant products
+  - Rejects any cross-store match where max_price / min_price > 1.85
+  - Computes shipping_cost_cad from live Supabase stores.free_shipping_threshold_cad & flat_shipping_cad
+  - Upserts only 2+ store verified matches and records 1 daily price_history row per listing
+"""
+
 import os
 import re
 import time
@@ -126,10 +144,13 @@ def sb_get(path: str) -> Any:
 def sb_upsert(table: str, rows: list[dict[str, Any]], on_conflict: str, returning: bool = False) -> list[dict[str, Any]]:
     if not rows:
         return []
-    prefer = f"resolution=merge-duplicates,return={'representation' if returning else 'minimal'}"
+    prefer = (
+        f"resolution=merge-duplicates,return={'representation' if returning else 'minimal'}"
+    )
     out: list[dict[str, Any]] = []
-    for i in range(0, len(rows), 100):
-        chunk = rows[i : i + 100]
+    chunk_size = 100
+    for i in range(0, len(rows), chunk_size):
+        chunk = rows[i : i + chunk_size]
         resp = requests.post(
             f"{SUPABASE_URL}/rest/v1/{table}?on_conflict={on_conflict}",
             headers=sb_headers(prefer),
@@ -209,16 +230,19 @@ def extract_size(text: str) -> tuple[Optional[float], str, str]:
 
 
 def slugify(text: str, max_len: int = 85) -> str:
-    s = text.lower().replace("&", "and").replace("'", "").replace("’", "")
+    s = text.lower()
+    s = s.replace("&", "and").replace("'", "").replace("’", "")
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
     return s[:max_len].strip("-")
 
 
-def clean_display_name(raw_title: str) -> str:
+def clean_display_name(brand_key: str, raw_title: str) -> str:
     t = re.sub(r"\s+", " ", (raw_title or "").strip())
     t = re.sub(r"^[A-Za-z0-9&'.\-\s]{2,25}\s*-\s+", "", t)
     t = re.sub(r"\bDefault Title\b", "", t, flags=re.I).strip(" -|/")
-    return (t or raw_title.strip())[:140]
+    if not t:
+        t = raw_title.strip()
+    return t[:140]
 
 
 def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[tuple[str, str, Optional[float], str]]:
@@ -243,22 +267,44 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
         if len(tokens) < 2:
             return None
-        return f"{brand}|{' '.join(tokens[:6])}|{size_key}", brand, size_val, size_unit
+        key = f"{brand}|{' '.join(tokens[:6])}|{size_key}"
+        return key, brand, size_val, size_unit
 
     brand = detect_brand(vendor, full, COFFEE_BRANDS)
     if not brand:
         return None
-    t = full.lower().replace(brand, " ")
+    t_low = full.lower()
+    color_patterns = [
+        ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox)\b"),
+        ("black", r"\b(matte\s*black|thunder\s*black|black|noir)\b"),
+        ("white", r"\b(matte\s*white|polar\s*white|white|blanc)\b"),
+        ("red", r"\b(cherry\s*red|red|crimson|burgundy)\b"),
+        ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite)\b"),
+        ("blue", r"\b(blue|navy|cobalt|teal|turquoise)\b"),
+        ("green", r"\b(green|olive|forest|sage|mint)\b"),
+        ("yellow", r"\b(yellow|gold|brass|copper|bronze)\b"),
+        ("pink", r"\b(pink|rose|coral)\b"),
+        ("beige", r"\b(beige|cream|sand|ivory|walnut|oak|wood)\b"),
+    ]
+    color_key = "nocolor"
+    for cname, pat in color_patterns:
+        if re.search(pat, t_low):
+            color_key = cname
+            break
+    t = t_low.replace(brand, " ")
     t = re.sub(r"[^a-z0-9]+", " ", t)
     stop = {
         "the", "and", "for", "with", "of", "in", "by", "coffee", "espresso",
         "machine", "electric", "black", "white", "silver", "stainless", "steel",
+        "chrome", "inox", "red", "cherry", "grey", "gray", "industrial", "blue",
+        "green", "yellow", "pink", "beige", "cream", "thunder", "polar",
         "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
     }
     tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
     if len(tokens) < 2:
         return None
-    return f"{brand}|{' '.join(tokens[:5])}", brand, 1.0, "unit"
+    key = f"{brand}|{' '.join(tokens[:5])}|{color_key}"
+    return key, brand, 1.0, "unit"
 
 
 def compute_shipping(price: float, store_meta: dict[str, Any]) -> float:
@@ -345,7 +391,11 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
                     "price": round(price, 2),
                     "in_stock": avail,
                     "sku": (v.get("sku") or "").strip()[:80] or None,
-                    "url": f"{base_url}/products/{handle}",
+                    "url": (
+                        f"{base_url}/products/{handle}?variant={v['id']}"
+                        if v.get("id") and vtitle
+                        else f"{base_url}/products/{handle}"
+                    ),
                     "image_url": img_url,
                     "size_val": size_val,
                     "size_unit": size_unit,
@@ -377,7 +427,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
     for k, smap in matched:
         entries = list(smap.values())
         best_meta = sorted(entries, key=lambda e: (not bool(e["image_url"]), len(e["title"])))[0]
-        clean_name = clean_display_name(best_meta["title"])
+        clean_name = clean_display_name(best_meta["brand_key"], best_meta["title"])
         base_slug = slugify(f"{prefix}-{best_meta['brand_key']}-{k.split('|', 1)[1]}")
         slug = base_slug
         n = 2
