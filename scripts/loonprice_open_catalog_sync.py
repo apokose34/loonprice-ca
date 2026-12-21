@@ -1,18 +1,19 @@
 """
-LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API)
-=================================================================
-Downloads live catalogs from verified open Canadian Shopify stores:
-  - K-Beauty / Skincare: Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty
-  - Coffee & Appliances: Eight Ounce Coffee, Whole Latte Love CA, ECS Coffee
+LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API, Phase 2)
+==========================================================================
+Downloads live catalogs from 13 verified open Canadian Shopify stores:
+  - K-Beauty / Skincare (7): Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty,
+    PinknBlossom, The KShop, Skin.to, Oceanbuy
+  - Coffee & Appliances (6): Eight Ounce Coffee, Whole Latte Love CA,
+    ECS Coffee, Coffee Addicts CA, Consiglio's Kitchenware, Espresso Planet
 
 Strict quality guards:
   - Rejects refurbished, bundles, kits, minis, samples, refills, and spare parts
   - Detects canonical brand from vendor + title (handles internal vendor codes like VC-B001)
   - Extracts normalized size (mL / g / unit)
-  - Enforces exact color matching on coffee machines/appliances (no Black vs Stainless Steel mixups)
+  - Enforces exact color matching on coffee machines/appliances (no Black vs Stainless mixups)
   - Preserves exact Shopify ?variant=<id> URLs for multi-variant products
   - Rejects any cross-store match where max_price / min_price > 1.85
-  - Computes shipping_cost_cad from live Supabase stores.free_shipping_threshold_cad & flat_shipping_cad
   - Upserts only 2+ store verified matches and records 1 daily price_history row per listing
 """
 
@@ -48,6 +49,10 @@ CLUSTERS = [
             ("mikaela-beauty", "Mikaela Beauty", "https://www.mikaela-beauty.com", "/products.json"),
             ("sukoshi-mart", "Sukoshi Mart", "https://sukoshimart.com", "/products.json"),
             ("kiyoko-beauty", "Kiyoko Beauty", "https://kiyokobeauty.com", "/collections/all/products.json"),
+            ("pinknblossom", "PinknBlossom", "https://pinknblossom.com", "/products.json"),
+            ("the-kshop", "The KShop", "https://thekshop.ca", "/products.json"),
+            ("skin-to", "Skin.to", "https://skin.to", "/products.json"),
+            ("oceanbuy", "Oceanbuy", "https://oceanbuy.ca", "/products.json"),
         ],
     },
     {
@@ -58,6 +63,9 @@ CLUSTERS = [
             ("eight-ounce-coffee", "Eight Ounce Coffee", "https://eightouncecoffee.ca", "/products.json"),
             ("whole-latte-love-ca", "Whole Latte Love CA", "https://www.wholelattelove.ca", "/products.json"),
             ("ecs-coffee", "ECS Coffee", "https://ecscoffee.com", "/collections/all/products.json"),
+            ("coffee-addicts-ca", "Coffee Addicts CA", "https://coffeeaddicts.ca", "/products.json"),
+            ("consiglios-kitchenware", "Consiglio's Kitchenware", "https://www.consiglioskitchenware.com", "/products.json"),
+            ("espresso-planet", "Espresso Planet", "https://www.espressoplanet.com", "/products.json"),
         ],
     },
 ]
@@ -85,6 +93,11 @@ KBEAUTY_BRANDS = sorted(
         "tirtir", "abib", "kose", "shiseido", "hada labo", "biore", "rohto", "melano cc",
         "canmake", "anessa", "vt", "vt cosmetics", "fino", "tsubaki", "cerave", "cetaphil",
         "neutrogena", "bioderma", "the ordinary", "aveeno", "vichy", "garnier",
+        "mary&may", "mary & may", "sungboon editor", "k-secret", "ksecret", "skin&lab",
+        "benton", "neogen", "etude house", "missha", "holika holika", "nature republic",
+        "the face shop", "tony moly", "tonymoly", "celimax", "eqqualberry", "centellian24",
+        "ongredients", "beplain", "s.nature", "snature", "dr. ceuracle", "dr ceuracle",
+        "rovectin", "real barrier", "zeroid", "pcalm",
     ],
     key=len,
     reverse=True,
@@ -97,7 +110,10 @@ COFFEE_BRANDS = sorted(
         "fellow", "eureka", "acaia", "timemore", "hario", "chemex", "aeropress", "kalita",
         "kinto", "origami", "ceado", "df64", "turin", "varia", "flair", "cafelat", "bambino",
         "zassenhaus", "comandante", "1zpresso", "normcore", "ikape", "stagg", "bonavita",
-        "oxo", "bodum", "bialetti", "ember", "espro", "kruve", "boon",
+        "oxo", "bodum", "bialetti", "ember", "espro", "kruve", "boon", "jura", "saeco",
+        "philips", "smeg", "kitchenaid", "le creuset", "staub", "zwilling", "vitamix",
+        "mazzer", "bezzera", "quick mill", "ascaso", "la pavoni", "mahlkonig", "anfim",
+        "urnex", "cafiza", "puly", "brita", "bwt", "miicoffee",
     ],
     key=len,
     reverse=True,
@@ -109,18 +125,29 @@ BRAND_DISPLAY = {
     "dr althea": "Dr. Althea",
     "dr jart": "Dr. Jart+",
     "dr g": "Dr. G",
+    "dr. ceuracle": "Dr. Ceuracle",
     "i'm from": "I'm From",
     "axis-y": "AXIS-Y",
     "la roche-posay": "La Roche-Posay",
     "rom&nd": "rom&nd",
     "vt": "VT Cosmetics",
     "d'alba": "d'Alba",
+    "mary&may": "Mary&May",
+    "k-secret": "K-SECRET",
+    "skin&lab": "SKIN&LAB",
+    "s.nature": "S.NATURE",
+    "tirtir": "TIRTIR",
     "delonghi": "De'Longhi",
     "aeropress": "AeroPress",
     "moccamaster": "Moccamaster",
     "df64": "DF64",
     "1zpresso": "1Zpresso",
     "oxo": "OXO",
+    "ecm": "ECM",
+    "bwt": "BWT",
+    "kitchenaid": "KitchenAid",
+    "le creuset": "Le Creuset",
+    "miicoffee": "MiiCoffee",
 }
 
 
@@ -184,7 +211,7 @@ def fetch_shopify_catalog(name: str, base_url: str, endpoint: str, max_pages: in
         products.extend(batch)
         if len(batch) < 250:
             break
-        time.sleep(0.75)
+        time.sleep(0.5)
     print(f"  -> {name}: {len(products)} urun indirildi")
     return products
 
@@ -205,6 +232,11 @@ def detect_brand(vendor: str, title: str, brand_list: list[str]) -> Optional[str
                 "im from": "i'm from",
                 "axis y": "axis-y",
                 "la roche posay": "la roche-posay",
+                "mary & may": "mary&may",
+                "ksecret": "k-secret",
+                "tonymoly": "tony moly",
+                "snature": "s.nature",
+                "dr ceuracle": "dr. ceuracle",
             }
             return aliases.get(norm, norm)
     return None
@@ -278,13 +310,14 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox)\b"),
         ("black", r"\b(matte\s*black|thunder\s*black|black|noir)\b"),
         ("white", r"\b(matte\s*white|polar\s*white|white|blanc)\b"),
-        ("red", r"\b(cherry\s*red|red|crimson|burgundy)\b"),
+        ("red", r"\b(cherry\s*red|red|crimson|burgundy|flame)\b"),
         ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite)\b"),
-        ("blue", r"\b(blue|navy|cobalt|teal|turquoise)\b"),
+        ("blue", r"\b(blue|navy|cobalt|teal|turquoise|indigo)\b"),
         ("green", r"\b(green|olive|forest|sage|mint)\b"),
         ("yellow", r"\b(yellow|gold|brass|copper|bronze)\b"),
         ("pink", r"\b(pink|rose|coral)\b"),
-        ("beige", r"\b(beige|cream|sand|ivory|walnut|oak|wood)\b"),
+        ("brown", r"\b(chocolate|brown|espresso\s*brown|walnut|oak|wood|tan|cocoa)\b"),
+        ("beige", r"\b(beige|cream|sand|ivory)\b"),
     ]
     color_key = "nocolor"
     for cname, pat in color_patterns:
@@ -297,22 +330,14 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         "the", "and", "for", "with", "of", "in", "by", "coffee", "espresso",
         "machine", "electric", "black", "white", "silver", "stainless", "steel",
         "chrome", "inox", "red", "cherry", "grey", "gray", "industrial", "blue",
-        "green", "yellow", "pink", "beige", "cream", "thunder", "polar",
-        "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
+        "green", "yellow", "pink", "beige", "cream", "thunder", "polar", "chocolate",
+        "brown", "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
     }
     tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
     if len(tokens) < 2:
         return None
     key = f"{brand}|{' '.join(tokens[:5])}|{color_key}"
     return key, brand, 1.0, "unit"
-
-
-def compute_shipping(price: float, store_meta: dict[str, Any]) -> float:
-    threshold = store_meta.get("free_shipping_threshold_cad")
-    flat = float(store_meta.get("flat_shipping_cad") or 0.0)
-    if threshold is not None and price >= float(threshold):
-        return 0.0
-    return round(flat, 2)
 
 
 def record_daily_history(listing_ids_and_prices: list[tuple[str, float]]) -> int:
@@ -463,7 +488,6 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
             continue
         for store_slug, e in smap.items():
             smeta = store_map_db[store_slug]
-            shipping = compute_shipping(e["price"], smeta)
             listing_rows.append(
                 {
                     "product_id": pid,
@@ -471,7 +495,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
                     "store_sku": e["sku"],
                     "product_url": e["url"],
                     "current_price_cad": e["price"],
-                    "shipping_cost_cad": shipping,
+                    "shipping_cost_cad": 0.0,
                     "in_stock": e["in_stock"],
                     "last_checked_at": now_iso,
                 }
@@ -489,7 +513,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
 def main() -> None:
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("HATA: SUPABASE_URL veya SUPABASE_SERVICE_ROLE_KEY tanimli degil.")
-    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON ===")
+    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON (FAZ 2 - 13 MAGAZA) ===")
     stores = sb_get("stores?select=id,slug,name,free_shipping_threshold_cad,flat_shipping_cad")
     cats = sb_get("categories?select=id,slug")
     store_map_db = {s["slug"]: s for s in stores}
