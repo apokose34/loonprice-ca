@@ -1,8 +1,8 @@
 """
-LoonPrice.com - Otomatik Sitemap Oluşturucu
-===========================================
-Supabase'deki tüm ürünlerin slug'larını çeker ve Google Search Console'un
-her ürünü tek tek indeksleyebilmesi için sitemap.xml dosyasını günceller.
+LoonPrice.com - Otomatik Sitemap Olusturucu (1000+ Urun Sayfalamali)
+====================================================================
+Supabase'deki v_product_comparison gorunumunden 1000'erli sayfalarla
+tum canli urun slug'larini ceker ve sitemap.xml dosyasini gunceller.
 """
 
 import os
@@ -21,8 +21,12 @@ SUPABASE_URL = raw_url.rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip().strip('"').strip("'")
 
 
-def supabase_headers() -> dict[str, str]:
-    headers = {"apikey": SUPABASE_KEY}
+def supabase_headers(range_from: int, range_to: int) -> dict[str, str]:
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Range-Unit": "items",
+        "Range": f"{range_from}-{range_to}",
+    }
     if not SUPABASE_KEY.startswith("sb_"):
         headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
     return headers
@@ -30,21 +34,31 @@ def supabase_headers() -> dict[str, str]:
 
 def build_sitemap() -> None:
     if not SUPABASE_URL or not SUPABASE_KEY:
-        raise RuntimeError("SUPABASE_URL ve SUPABASE_SERVICE_ROLE_KEY tanımlı olmalıdır.")
+        raise RuntimeError("SUPABASE_URL ve SUPABASE_SERVICE_ROLE_KEY tanimli olmalidir.")
 
-    resp = requests.get(
-        f"{SUPABASE_URL}/rest/v1/v_product_comparison?select=product_slug",
-        headers=supabase_headers(),
-        timeout=20,
-    )
-    resp.raise_for_status()
     seen = set()
     products = []
-    for row in resp.json():
-        s = row.get("product_slug")
-        if s and s not in seen:
-            seen.add(s)
-            products.append({"slug": s})
+    page_size = 1000
+
+    for offset in range(0, 50000, page_size):
+        resp = requests.get(
+            f"{SUPABASE_URL}/rest/v1/v_product_comparison?select=product_slug&order=product_slug.asc",
+            headers=supabase_headers(offset, offset + page_size - 1),
+            timeout=25,
+        )
+        if resp.status_code == 416:
+            break
+        resp.raise_for_status()
+        batch = resp.json()
+        if not batch:
+            break
+        for row in batch:
+            s = row.get("product_slug")
+            if s and s not in seen:
+                seen.add(s)
+                products.append({"slug": s})
+        if len(batch) < page_size:
+            break
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     urls = [
@@ -76,7 +90,7 @@ def build_sitemap() -> None:
 
     with open("sitemap.xml", "w", encoding="utf-8") as f:
         f.write(xml)
-    print(f"sitemap.xml güncellendi: toplam {len(urls)} URL.")
+    print(f"sitemap.xml guncellendi: toplam {len(urls)} URL.")
 
 
 if __name__ == "__main__":
