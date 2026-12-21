@@ -9,6 +9,8 @@ let activeBrand = "all";
 let activeStore = "all";
 let activeWaitlistSlug = "";
 let priceChartInstance = null;
+let currentPage = 1;
+const PAGE_SIZE = 24;
 
 const STORE_COLORS = {
   "Amazon.ca": "#d9232e",
@@ -27,6 +29,12 @@ const STORE_COLORS = {
   "Food Basics": "#15803d",
   "Jean Coutu": "#0369a1",
   "Rexall": "#0891b2",
+  "Mikaela Beauty": "#e11d48",
+  "Sukoshi Mart": "#ec4899",
+  "Kiyoko Beauty": "#a855f7",
+  "ECS Coffee": "#92400e",
+  "Eight Ounce Coffee": "#b45309",
+  "Whole Latte Love CA": "#7c2d12",
 };
 
 function loadSupabaseSDK() {
@@ -109,6 +117,7 @@ function ensureFilterControls() {
     brandSelect.innerHTML = `<option value="all">All Brands</option>`;
     brandSelect.addEventListener("change", () => {
       activeBrand = brandSelect.value;
+      currentPage = 1;
       renderProducts();
     });
     searchRow.insertBefore(brandSelect, sortSelect);
@@ -121,6 +130,7 @@ function ensureFilterControls() {
     storeSelect.innerHTML = `<option value="all">All Retailers</option>`;
     storeSelect.addEventListener("change", () => {
       activeStore = storeSelect.value;
+      currentPage = 1;
       renderProducts();
     });
     searchRow.insertBefore(storeSelect, sortSelect);
@@ -180,7 +190,7 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified Canadian retailers (including Amazon.ca, Best Buy Canada, Well.ca, Dyson Canada, Familiprix, The Ordinary, Sephora Canada, Walmart Canada, Shoppers Drug Mart, and London Drugs). In-stock listings are ranked strictly by lowest total CAD price—completely unbiased and transparent.";
+      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest total CAD price—completely unbiased and transparent.";
   } else {
     title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
@@ -300,6 +310,7 @@ function renderTabs() {
     btn.addEventListener("click", () => {
       activeCategory = btn.dataset.slug;
       activeBrand = "all";
+      currentPage = 1;
       renderTabs();
       populateFilterDropdowns();
       renderProducts();
@@ -345,16 +356,23 @@ function renderProducts() {
     products.sort((a, b) => b.savings - a.savings);
   }
 
-  if (!products.length) {
+  const totalMatches = products.length;
+  const totalPages = Math.max(1, Math.ceil(totalMatches / PAGE_SIZE));
+  if (currentPage > totalPages) currentPage = totalPages;
+  const startIdx = (currentPage - 1) * PAGE_SIZE;
+  const pageProducts = products.slice(startIdx, startIdx + PAGE_SIZE);
+
+  if (!totalMatches) {
     grid.innerHTML = `
       <div class="card">
         <p class="subtitle" style="margin:0 0 10px;">No matching products found.</p>
         <button class="btn-primary" onclick="resetFilters()">Clear Filters</button>
       </div>`;
+    renderPagination(0, 1);
     return;
   }
 
-  grid.innerHTML = products
+  grid.innerHTML = pageProducts
     .map((p) => {
       const sizeLabel = p.size_unit === "unit" ? "1 Unit" : `${p.size_value} ${p.size_unit}`;
       const unitPill = p.best.unit_price_per_100_cad
@@ -391,12 +409,48 @@ function renderProducts() {
       </article>`;
     })
     .join("");
+
+  renderPagination(totalMatches, totalPages);
 }
+
+function renderPagination(totalMatches, totalPages) {
+  const grid = document.getElementById("productGrid");
+  if (!grid) return;
+  let pager = document.getElementById("paginationBar");
+  if (!pager) {
+    pager = document.createElement("div");
+    pager.id = "paginationBar";
+    pager.style.cssText =
+      "display:flex;justify-content:center;align-items:center;gap:12px;margin:28px 0 10px;flex-wrap:wrap;";
+    grid.parentNode.insertBefore(pager, grid.nextSibling);
+  }
+  if (totalMatches <= PAGE_SIZE) {
+    pager.innerHTML = totalMatches
+      ? `<span style="font-size:13px;color:#64748b;">Showing all ${totalMatches} live products</span>`
+      : "";
+    return;
+  }
+  const from = (currentPage - 1) * PAGE_SIZE + 1;
+  const to = Math.min(totalMatches, currentPage * PAGE_SIZE);
+  pager.innerHTML = `
+    <button class="tab-btn" ${currentPage <= 1 ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage - 1})">&larr; Prev</button>
+    <span style="font-size:13px;color:#475569;font-weight:600;">Page ${currentPage} of ${totalPages} (${from}&ndash;${to} of ${totalMatches} products)</span>
+    <button class="tab-btn" ${currentPage >= totalPages ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage + 1})">Next &rarr;</button>
+  `;
+}
+
+window.goToPage = function (page) {
+  currentPage = Math.max(1, page);
+  renderProducts();
+  const grid = document.getElementById("productGrid");
+  if (grid) grid.scrollIntoView({ behavior: "smooth", block: "start" });
+};
 
 window.resetFilters = function () {
   activeCategory = "all";
   activeBrand = "all";
   activeStore = "all";
+  currentPage = 1;
   document.getElementById("searchInput").value = "";
   document.getElementById("sortSelect").value = "featured";
   renderTabs();
@@ -515,7 +569,15 @@ window.openProductModal = async function (productId) {
       <tr>
         <td class="lp-cell-store"><strong>${l.store_name}</strong> ${idx === 0 && l.in_stock ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
         <td class="lp-cell-price"><span class="mobile-only-lbl" style="display:none;">Item: </span>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
-        <td class="lp-cell-ship">${Number(l.shipping_cost_cad) === 0 ? "Free Shipping" : `Ship: $${Number(l.shipping_cost_cad).toFixed(2)}`}</td>
+        <td class="lp-cell-ship">${
+          Number(l.shipping_cost_cad) === 0
+            ? (l.free_shipping_threshold_cad && Number(l.current_price_cad) < Number(l.free_shipping_threshold_cad)
+                ? `Free over $${Number(l.free_shipping_threshold_cad).toFixed(0)}`
+                : "Free Shipping")
+            : (l.free_shipping_threshold_cad
+                ? `Ship: $${Number(l.shipping_cost_cad).toFixed(2)} (Free $${Number(l.free_shipping_threshold_cad).toFixed(0)}+)`
+                : `Ship: $${Number(l.shipping_cost_cad).toFixed(2)}`)
+        }</td>
         <td class="lp-cell-total"><strong>$${Number(l.total_price_cad).toFixed(2)} CAD</strong></td>
         <td class="lp-cell-unit">${l.unit_price_per_100_cad ? `$${Number(l.unit_price_per_100_cad).toFixed(2)} / 100` : "—"}</td>
         <td class="lp-cell-stock" style="color:${l.in_stock ? "#15803d" : "#b91c1c"};font-weight:600;">${l.in_stock ? "In Stock" : "Out of Stock"}</td>
@@ -726,23 +788,15 @@ async function init() {
     const { createClient } = await loadSupabaseSDK();
     sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
-    const [catRes, prodRes, histRes] = await Promise.all([
+    const [catRes, prodRes] = await Promise.all([
       sb.from("categories").select("*").order("sort_order", { ascending: true }),
-      sb.from("v_product_comparison").select("*"),
-      sb.from("price_history").select("listing_id,price_cad"),
+      sb.from("v_product_comparison").select("*").limit(5000),
     ]);
 
     if (catRes.error) throw catRes.error;
     if (prodRes.error) throw prodRes.error;
 
     minPriceByListing = new Map();
-    for (const h of histRes.data || []) {
-      const val = Number(h.price_cad);
-      const prev = minPriceByListing.get(h.listing_id);
-      if (prev === undefined || val < prev) {
-        minPriceByListing.set(h.listing_id, val);
-      }
-    }
 
     allCategories = catRes.data || [];
     allRows = prodRes.data || [];
@@ -766,8 +820,14 @@ async function init() {
   }
 }
 
-document.getElementById("searchInput").addEventListener("input", renderProducts);
-document.getElementById("sortSelect").addEventListener("change", renderProducts);
+document.getElementById("searchInput").addEventListener("input", () => {
+  currentPage = 1;
+  renderProducts();
+});
+document.getElementById("sortSelect").addEventListener("change", () => {
+  currentPage = 1;
+  renderProducts();
+});
 document.getElementById("closeModal").addEventListener("click", closeProductModal);
 document.getElementById("closeWaitlist").addEventListener("click", () => {
   document.getElementById("waitlistModal").classList.add("hidden");
