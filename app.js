@@ -3,6 +3,7 @@ const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = window.LOONPRICE_CONFIG;
 let sb = null;
 let allCategories = [];
 let allRows = [];
+let allProducts = [];
 let minPriceByListing = new Map();
 let activeCategory = "all";
 let activeBrand = "all";
@@ -35,6 +36,13 @@ const STORE_COLORS = {
   "ECS Coffee": "#92400e",
   "Eight Ounce Coffee": "#b45309",
   "Whole Latte Love CA": "#7c2d12",
+  "PinknBlossom": "#f43f5e",
+  "The KShop": "#db2777",
+  "Skin.to": "#c026d3",
+  "Oceanbuy": "#0284c7",
+  "Coffee Addicts CA": "#78350f",
+  "Consiglio's Kitchenware": "#b91c1c",
+  "Espresso Planet": "#854d0e",
 };
 
 function loadSupabaseSDK() {
@@ -202,7 +210,7 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
+      "Our automated tracker monitors verified live Canadian retailers daily (18 live Canadian stores including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, PinknBlossom, The KShop, Skin.to, Oceanbuy, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Coffee Addicts CA, Consiglio's Kitchenware, Espresso Planet, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
   } else {
     title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
@@ -215,7 +223,7 @@ function populateFilterDropdowns() {
   const brandSelect = document.getElementById("brandSelect");
   const storeSelect = document.getElementById("storeSelect");
 
-  const products = groupByProduct(allRows).filter(
+  const products = allProducts.filter(
     (p) => activeCategory === "all" || p.category_slug === activeCategory
   );
 
@@ -254,7 +262,7 @@ function renderTopDeals() {
   const strip = document.getElementById("topDealsStrip");
   if (!strip) return;
 
-  const topDeals = groupByProduct(allRows)
+  const topDeals = allProducts
     .filter((p) => p.savings >= 2)
     .sort((a, b) => b.savings - a.savings)
     .slice(0, 3);
@@ -295,7 +303,7 @@ function renderTopDeals() {
 
 function renderTabs() {
   const nav = document.getElementById("categoryTabs");
-  const grouped = groupByProduct(allRows);
+  const grouped = allProducts;
   const counts = {};
   for (const p of grouped) {
     counts[p.category_slug] = (counts[p.category_slug] || 0) + 1;
@@ -344,7 +352,7 @@ function renderProducts() {
   const query = document.getElementById("searchInput").value.trim().toLowerCase();
   const sort = document.getElementById("sortSelect").value;
 
-  let products = groupByProduct(allRows).filter((p) => {
+  let products = allProducts.filter((p) => {
     const matchCat = activeCategory === "all" || p.category_slug === activeCategory;
     const matchBrand = activeBrand === "all" || p.brand === activeBrand;
     const matchStore =
@@ -552,7 +560,7 @@ function ensureMobileTableStyles() {
 
 window.openProductModal = async function (productId) {
   ensureMobileTableStyles();
-  const products = groupByProduct(allRows);
+  const products = allProducts;
   const product = products.find((p) => p.product_id === productId);
   if (!product) return;
 
@@ -815,18 +823,36 @@ async function init() {
     const { createClient } = await loadSupabaseSDK();
     sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
-    const [catRes, prodRes] = await Promise.all([
+    async function fetchAllComparisonRows() {
+      const rows = [];
+      const pageSize = 1000;
+      for (let from = 0; from < 50000; from += pageSize) {
+        const { data, error } = await sb
+          .from("v_product_comparison")
+          .select("*")
+          .order("product_id", { ascending: true })
+          .order("listing_id", { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        if (!data || !data.length) break;
+        rows.push(...data);
+        if (data.length < pageSize) break;
+      }
+      return rows;
+    }
+
+    const [catRes, rows] = await Promise.all([
       sb.from("categories").select("*").order("sort_order", { ascending: true }),
-      sb.from("v_product_comparison").select("*").limit(5000),
+      fetchAllComparisonRows(),
     ]);
 
     if (catRes.error) throw catRes.error;
-    if (prodRes.error) throw prodRes.error;
 
     minPriceByListing = new Map();
 
     allCategories = catRes.data || [];
-    allRows = prodRes.data || [];
+    allRows = rows;
+    allProducts = groupByProduct(allRows);
     ensureFilterControls();
     renderTopDeals();
     renderTabs();
@@ -835,7 +861,7 @@ async function init() {
 
     const targetSlug = new URLSearchParams(window.location.search).get("product");
     if (targetSlug) {
-      const match = groupByProduct(allRows).find((p) => p.slug === targetSlug);
+      const match = allProducts.find((p) => p.slug === targetSlug);
       if (match) window.openProductModal(match.product_id);
     }
   } catch (err) {
