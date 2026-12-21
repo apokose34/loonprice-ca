@@ -86,13 +86,27 @@ function groupByProduct(rows) {
       if (Boolean(a.in_stock) !== Boolean(b.in_stock)) {
         return a.in_stock ? -1 : 1;
       }
-      return Number(a.total_price_cad) - Number(b.total_price_cad);
+      const priceDiff = Number(a.current_price_cad) - Number(b.current_price_cad);
+      if (Math.abs(priceDiff) >= 0.01) return priceDiff;
+      const shipDiff = Number(a.shipping_cost_cad) - Number(b.shipping_cost_cad);
+      if (Math.abs(shipDiff) >= 0.01) return shipDiff;
+      return String(a.store_name).localeCompare(String(b.store_name));
     });
     const inStockListings = p.listings.filter((l) => l.in_stock);
     const pool = inStockListings.length ? inStockListings : p.listings;
     p.best = pool[0];
     p.highest = pool[pool.length - 1];
-    p.savings = Math.max(0, Number(p.highest.total_price_cad) - Number(p.best.total_price_cad));
+    const bestItemPrice = Number(p.best.current_price_cad);
+    p.bestTies = pool.filter(
+      (l) => Math.abs(Number(l.current_price_cad) - bestItemPrice) < 0.01
+    );
+    p.bestStoreLabel =
+      p.bestTies.length === 1
+        ? p.best.store_name
+        : p.bestTies.length === 2
+        ? `${p.bestTies[0].store_name} & ${p.bestTies[1].store_name}`
+        : `${p.bestTies.length} stores tied`;
+    p.savings = Math.max(0, Number(p.highest.current_price_cad) - Number(p.best.current_price_cad));
     const histMin = minPriceByListing.get(p.best.listing_id);
     p.isNinetyDayLow =
       histMin !== undefined && Number(p.best.current_price_cad) <= histMin + 0.01;
@@ -190,11 +204,11 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest total CAD price—completely unbiased and transparent.";
+      "Our automated tracker monitors verified live Canadian retailers daily (including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD), with shipping cost breaking ties—completely unbiased and transparent. Shipping fees and free-shipping thresholds are shown separately on every listing.";
   } else {
     title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
-      "<strong>Affiliate Disclosure:</strong> LoonPrice is an independent Canadian price comparison service and may earn a commission from qualifying purchases made through retailer links, at no extra cost to you. Rankings remain strictly sorted by lowest total CAD price.<br><br><strong>Privacy:</strong> LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch.";
+      "<strong>Affiliate Disclosure:</strong> LoonPrice is an independent Canadian price comparison service and may earn a commission from qualifying purchases made through retailer links, at no extra cost to you. Rankings remain strictly sorted by lowest in-stock item price (CAD), with shipping cost breaking ties.<br><br><strong>Privacy:</strong> LoonPrice does not sell personal data or require user accounts to browse prices. Emails submitted to Coming Soon waitlists are used solely to notify you when new Canadian categories launch.";
   }
   document.getElementById("infoModal").classList.remove("hidden");
 };
@@ -271,7 +285,7 @@ function renderTopDeals() {
             <div style="min-width:0;">
               <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;">${d.brand}</div>
               <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.name}</div>
-              <div style="font-size:13px;font-weight:800;color:#15803d;">$${Number(d.best.total_price_cad).toFixed(2)} CAD <span style="background:#dcfce7;padding:1px 6px;border-radius:4px;font-size:11px;">Save $${d.savings.toFixed(2)}</span></div>
+              <div style="font-size:13px;font-weight:800;color:#15803d;">$${Number(d.best.current_price_cad).toFixed(2)} CAD <span style="background:#dcfce7;padding:1px 6px;border-radius:4px;font-size:11px;">Save $${d.savings.toFixed(2)}</span></div>
             </div>
           </div>`
           )
@@ -345,7 +359,7 @@ function renderProducts() {
   });
 
   if (sort === "price-asc") {
-    products.sort((a, b) => Number(a.best.total_price_cad) - Number(b.best.total_price_cad));
+    products.sort((a, b) => Number(a.best.current_price_cad) - Number(b.best.current_price_cad));
   } else if (sort === "unit-asc") {
     products.sort(
       (a, b) =>
@@ -398,8 +412,17 @@ function renderProducts() {
         </div>
         <div>
           <div class="price-box">
-            <div class="best-price">$${Number(p.best.total_price_cad).toFixed(2)} CAD</div>
-            <div class="best-store">Best at <strong>${p.best.store_name}</strong></div>
+            <div class="best-price">$${Number(p.best.current_price_cad).toFixed(2)} CAD</div>
+            <div class="best-store">${p.bestTies.length > 1 ? "Tied at" : "Best at"} <strong>${p.bestStoreLabel}</strong></div>
+            <div style="font-size:12px;color:${Number(p.best.shipping_cost_cad) === 0 ? "#15803d" : "#64748b"};margin-top:2px;">${
+              Number(p.best.shipping_cost_cad) === 0
+                ? (p.best.free_shipping_threshold_cad && Number(p.best.current_price_cad) < Number(p.best.free_shipping_threshold_cad)
+                    ? `Free shipping over $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}`
+                    : "Free shipping")
+                : (p.best.free_shipping_threshold_cad
+                    ? `+ $${Number(p.best.shipping_cost_cad).toFixed(2)} ship (free $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}+)`
+                    : `+ $${Number(p.best.shipping_cost_cad).toFixed(2)} shipping`)
+            }</div>
             <div>${unitPill}${savingsBadge}${lowBadge}</div>
           </div>
           <button class="btn-primary" style="width:100%;margin-top:10px;" onclick="openProductModal('${p.product_id}')">
@@ -457,6 +480,7 @@ window.resetFilters = function () {
   populateFilterDropdowns();
   renderProducts();
 };
+
 
 function ensureMobileTableStyles() {
   if (document.getElementById("loonprice-mobile-table-css")) return;
@@ -567,7 +591,11 @@ window.openProductModal = async function (productId) {
     .map(
       (l, idx) => `
       <tr>
-        <td class="lp-cell-store"><strong>${l.store_name}</strong> ${idx === 0 && l.in_stock ? '<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">Best</span>' : ""}</td>
+        <td class="lp-cell-store"><strong>${l.store_name}</strong> ${
+          l.in_stock && Math.abs(Number(l.current_price_cad) - Number(product.best.current_price_cad)) < 0.01
+            ? `<span style="font-size:11px;background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:6px;font-weight:700;">${product.bestTies.length > 1 ? "Tied Best" : "Best"}</span>`
+            : ""
+        }</td>
         <td class="lp-cell-price"><span class="mobile-only-lbl" style="display:none;">Item: </span>$${Number(l.current_price_cad).toFixed(2)} CAD</td>
         <td class="lp-cell-ship">${
           Number(l.shipping_cost_cad) === 0
@@ -607,8 +635,8 @@ window.openProductModal = async function (productId) {
           <div onclick="openProductModal('${s.product_id}')" style="cursor:pointer;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f8fafc;">
             <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;">${s.brand}</div>
             <div style="font-size:14px;font-weight:700;margin:4px 0;">${s.name}</div>
-            <div style="font-size:15px;font-weight:800;color:#15803d;">$${Number(s.best.total_price_cad).toFixed(2)} CAD</div>
-            <div style="font-size:12px;color:#475569;">at ${s.best.store_name}</div>
+            <div style="font-size:15px;font-weight:800;color:#15803d;">$${Number(s.best.current_price_cad).toFixed(2)} CAD</div>
+            <div style="font-size:12px;color:#475569;">${s.bestTies.length > 1 ? "tied at" : "at"} ${s.bestStoreLabel}</div>
           </div>`
           )
           .join("")}
@@ -622,7 +650,7 @@ window.openProductModal = async function (productId) {
   if (typeof window.gtag === "function") {
     window.gtag("event", "view_item", {
       currency: "CAD",
-      value: Number(product.best.total_price_cad),
+      value: Number(product.best.current_price_cad),
       items: [{ item_id: product.slug, item_name: product.name, item_brand: product.brand }],
     });
   }
@@ -697,6 +725,7 @@ window.openProductModal = async function (productId) {
   }
 };
 
+
 function setCanonicalUrl(url) {
   let linkEl = document.querySelector('link[rel="canonical"]');
   if (!linkEl) {
@@ -718,15 +747,13 @@ function setMetaDescription(text) {
 }
 
 function updateProductSeoAndSchema(product) {
-  const prices = product.listings.map((l) => Number(l.total_price_cad));
+  const prices = product.listings.map((l) => Number(l.current_price_cad));
   const lowPrice = Math.min(...prices).toFixed(2);
   const highPrice = Math.max(...prices).toFixed(2);
   const canonicalUrl = `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`;
   document.title = `${product.brand} ${product.name} — From $${lowPrice} CAD | LoonPrice`;
   setCanonicalUrl(canonicalUrl);
-  setMetaDescription(
-    `Compare ${product.brand} ${product.name} prices across ${product.listings.length} Canadian retailers starting from $${lowPrice} CAD on LoonPrice.`
-  );
+  setMetaDescription(`Compare ${product.brand} ${product.name} prices across ${product.listings.length} Canadian retailers starting from $${lowPrice} CAD on LoonPrice.`);
 
   let schemaEl = document.getElementById("loonprice-product-schema");
   if (!schemaEl) {
@@ -744,7 +771,7 @@ function updateProductSeoAndSchema(product) {
     sku: product.upc_barcode || product.slug,
     offers: {
       "@type": "AggregateOffer",
-      url: canonicalUrl,
+      url: `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`,
       priceCurrency: "CAD",
       lowPrice,
       highPrice,
@@ -759,9 +786,7 @@ function updateProductSeoAndSchema(product) {
 function closeProductModal() {
   document.title = "LoonPrice — Canadian Price Comparison | Beauty & Personal Care Tech (CAD)";
   setCanonicalUrl("https://www.loonprice.com/");
-  setMetaDescription(
-    "Compare Canadian prices in CAD across trusted retailers for Beauty, Skincare, and Personal Care Tech on LoonPrice."
-  );
+  setMetaDescription("Compare Canadian prices in CAD across trusted retailers for Beauty, Skincare, and Personal Care Tech on LoonPrice.");
   const schemaEl = document.getElementById("loonprice-product-schema");
   if (schemaEl) schemaEl.remove();
   document.getElementById("productModal").classList.add("hidden");
