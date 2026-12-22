@@ -39,7 +39,11 @@ module.exports = async (req, res) => {
     if (!slug) {
       const homeHead =
         `<link rel="canonical" href="https://www.loonprice.com/" />\n` +
-        `<meta name="description" content="Compare daily Canadian prices in CAD across 18 verified retailers for K-Beauty, Skincare, Coffee & Home Appliances, and Personal Care Tech on LoonPrice." />\n`;
+        `<meta name="description" content="Compare daily Canadian prices in CAD across 36 verified retailers for K-Beauty, Outdoor &amp; Fitness, Coffee &amp; Home Appliances, Vitamins, and Pet Supplies on LoonPrice." />\n`;
+      html = html.replace(
+        /<title>[\s\S]*?<\/title>/i,
+        `<title>LoonPrice — Canadian Price Comparison | Skincare, Outdoor, Coffee, Vitamins &amp; Pet (CAD)</title>`
+      );
       html = html.replace("</head>", `${homeHead}</head>`);
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "s-maxage=3600, stale-while-revalidate=86400");
