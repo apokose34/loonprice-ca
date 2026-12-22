@@ -9,6 +9,14 @@
     {
       "source": "/",
       "destination": "/api/render"
+    },
+    {
+      "source": "/category/:slug",
+      "destination": "/api/render?category=:slug"
+    },
+    {
+      "source": "/brand/:slug",
+      "destination": "/api/render?brand=:slug"
     }
   ]
 }
