@@ -771,6 +771,88 @@ function ensureMobileTableStyles() {
   document.head.appendChild(style);
 }
 
+
+function renderPriceAlertBox(product) {
+  const modalBody = document.querySelector("#productModal .modal-body");
+  if (!modalBody) return;
+  let box = document.getElementById("priceAlertBox");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "priceAlertBox";
+    const chartTitle = modalBody.querySelector(".chart-title");
+    if (chartTitle) {
+      modalBody.insertBefore(box, chartTitle);
+    } else {
+      modalBody.appendChild(box);
+    }
+  }
+
+  const bestPrice = Number(product.best.current_price_cad || 0);
+  const suggested = Math.max(1, Math.floor(bestPrice * 0.9 * 100) / 100).toFixed(2);
+  const fullName = `${product.brand} ${product.name}`.trim();
+
+  box.style.cssText =
+    "margin:20px 0 4px;padding:16px 18px;background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #d9232e;border-radius:12px;";
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+      <strong style="font-size:0.95rem;color:#0f172a;">🔔 Price Drop Alert (Free)</strong>
+      <span style="font-size:0.78rem;color:#64748b;">We'll email you once when any Canadian store drops to your target CAD price.</span>
+    </div>
+    <form id="priceAlertForm" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <div style="display:flex;align-items:center;background:#fff;border:1px solid #cbd5e1;border-radius:9px;padding:0 10px;min-width:140px;">
+        <span style="font-size:0.85rem;font-weight:700;color:#64748b;margin-right:4px;">$</span>
+        <input id="alertTargetPrice" type="number" step="0.01" min="0.50" required value="${suggested}" aria-label="Target price CAD"
+          style="width:92px;padding:9px 4px;border:none;outline:none;font-family:inherit;font-size:0.9rem;font-weight:700;color:#0f172a;" />
+        <span style="font-size:0.75rem;font-weight:700;color:#64748b;">CAD</span>
+      </div>
+      <input id="alertEmail" type="email" required placeholder="you@example.ca" aria-label="Email for price alert"
+        style="flex:1 1 200px;padding:9px 12px;border:1px solid #cbd5e1;border-radius:9px;font-family:inherit;font-size:0.9rem;outline:none;" />
+      <button type="submit" class="btn-primary" style="width:auto;padding:9px 16px;white-space:nowrap;">Set Alert</button>
+    </form>
+    <p id="priceAlertMsg" style="margin:8px 0 0;font-size:0.84rem;font-weight:600;color:#047857;"></p>
+  `;
+
+  const form = document.getElementById("priceAlertForm");
+  const msg = document.getElementById("priceAlertMsg");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("alertEmail").value.trim().toLowerCase();
+    const targetVal = Number(document.getElementById("alertTargetPrice").value);
+    if (!email || !Number.isFinite(targetVal) || targetVal <= 0) {
+      msg.style.color = "#b91c1c";
+      msg.textContent = "Please enter a valid email and CAD target price.";
+      return;
+    }
+    msg.style.color = "#475569";
+    msg.textContent = "Saving your alert...";
+    try {
+      const client = await ensureSupabaseClient();
+      const { error } = await client.from("price_alerts").insert({
+        product_id: product.product_id,
+        product_slug: product.slug,
+        product_name: fullName,
+        email,
+        target_price_cad: targetVal,
+        current_price_at_signup: bestPrice,
+      });
+      if (!error) {
+        msg.style.color = "#047857";
+        msg.textContent = `Alert active! We'll email ${email} if this drops to $${targetVal.toFixed(2)} CAD or lower.`;
+        document.getElementById("alertEmail").value = "";
+      } else if (error.code === "23505") {
+        msg.style.color = "#0369a1";
+        msg.textContent = "You already have an active price alert for this product.";
+      } else {
+        msg.style.color = "#b91c1c";
+        msg.textContent = "Could not save alert right now. Please try again.";
+      }
+    } catch {
+      msg.style.color = "#b91c1c";
+      msg.textContent = "Unable to connect right now. Please try again.";
+    }
+  });
+}
+
 window.openProductModal = async function (productId) {
   ensureMobileTableStyles();
   const products = allProducts;
@@ -822,6 +904,8 @@ window.openProductModal = async function (productId) {
     </div>
     ${variantSelectorHtml}
   `;
+
+  renderPriceAlertBox(product);
 
   const modalThead = document.querySelector("#productModal .compare-table thead");
   if (modalThead) {
