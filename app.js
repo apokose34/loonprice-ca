@@ -772,6 +772,86 @@ function ensureMobileTableStyles() {
 }
 
 
+
+function renderFakeSaleDetector(product, historyRows, allDates) {
+  const modalBody = document.querySelector("#productModal .modal-body");
+  if (!modalBody) return;
+  let box = document.getElementById("priceVerdictBox");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "priceVerdictBox";
+    const chartWrap = modalBody.querySelector(".chart-wrap");
+    if (chartWrap) {
+      modalBody.insertBefore(box, chartWrap);
+    } else {
+      modalBody.appendChild(box);
+    }
+  }
+
+  const todayPrice = Number(product.best.current_price_cad || 0);
+  const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
+  const recentPrices = (historyRows || [])
+    .filter((h) => !h.recorded_at || new Date(h.recorded_at).getTime() >= ninetyDaysAgo)
+    .map((h) => Number(h.price_cad))
+    .filter((v) => Number.isFinite(v) && v > 0);
+
+  if (todayPrice > 0) recentPrices.push(todayPrice);
+  if (!recentPrices.length) {
+    box.innerHTML = "";
+    return;
+  }
+
+  const low = Math.min(...recentPrices);
+  const high = Math.max(...recentPrices);
+  const avg = recentPrices.reduce((s, v) => s + v, 0) / recentPrices.length;
+
+  let badgeText = "✓ Typical Price";
+  let badgeBg = "#f1f5f9";
+  let badgeColor = "#334155";
+  let verdictNote = "In line with the tracked Canadian average.";
+
+  if ((allDates || []).length < 2) {
+    badgeText = "📊 Tracking Baseline";
+    badgeBg = "#eff6ff";
+    badgeColor = "#1d4ed8";
+    verdictNote = "Baseline recorded — fake-sale detection sharpens automatically with each daily check.";
+  } else if (todayPrice <= low + 0.05 && high - low >= 1) {
+    badgeText = "✅ Verified Lowest Price";
+    badgeBg = "#ecfdf5";
+    badgeColor = "#047857";
+    verdictNote = `Lowest verified Canadian price recorded in the last 90 days (peak was $${high.toFixed(2)} CAD).`;
+  } else if (todayPrice <= avg * 0.95) {
+    const pct = Math.round(((avg - todayPrice) / avg) * 100);
+    badgeText = `🔥 Genuine Deal (-${pct}% vs Avg)`;
+    badgeBg = "#ecfdf5";
+    badgeColor = "#047857";
+    verdictNote = `Real discount below the 90-day tracked Canadian average ($${avg.toFixed(2)} CAD).`;
+  } else if (todayPrice >= avg * 1.05) {
+    const pct = Math.round(((todayPrice - avg) / avg) * 100);
+    badgeText = `⚠️ Above Typical (+${pct}% vs Avg)`;
+    badgeBg = "#fef2f2";
+    badgeColor = "#b91c1c";
+    verdictNote = `Priced above the 90-day average ($${avg.toFixed(2)} CAD) — consider setting a Price Drop Alert above.`;
+  }
+
+  box.style.cssText =
+    "display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:10px 0 12px;";
+  box.innerHTML = `
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;">90-Day Lowest</div>
+      <div style="font-size:16px;font-weight:800;color:#047857;font-variant-numeric:tabular-nums;margin-top:2px;">$${low.toFixed(2)} CAD</div>
+    </div>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;">90-Day Average</div>
+      <div style="font-size:16px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums;margin-top:2px;">$${avg.toFixed(2)} CAD</div>
+    </div>
+    <div style="background:${badgeBg};border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:12px;font-weight:800;color:${badgeColor};">${badgeText}</div>
+      <div style="font-size:11.5px;color:#475569;margin-top:3px;line-height:1.35;">${verdictNote}</div>
+    </div>
+  `;
+}
+
 function renderPriceAlertBox(product) {
   const modalBody = document.querySelector("#productModal .modal-body");
   if (!modalBody) return;
@@ -1020,6 +1100,8 @@ window.openProductModal = async function (productId) {
       };
     })
     .filter(Boolean);
+
+  renderFakeSaleDetector(product, history || [], allDates);
 
   const chartCanvas = document.getElementById("priceChart");
   const chartParent = chartCanvas.parentElement;
