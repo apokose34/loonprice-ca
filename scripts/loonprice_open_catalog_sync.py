@@ -1,22 +1,27 @@
 """
-LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API, Phase 3)
+LoonPrice.com - Open Canadian Catalog & Daily Price Sync ($0 API, Phase 4)
 ==========================================================================
-Downloads live catalogs from 31 verified open Canadian Shopify stores + Best Buy Canada Direct:
+Downloads live catalogs from 49 verified open Canadian Shopify stores + Best Buy Canada Direct (50 total):
   1. K-Beauty / Skincare (7): Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty,
      PinknBlossom, The KShop, Skin.to, Oceanbuy
-  2. Coffee & Home Appliances (9 + Best Buy CA Direct): Eight Ounce Coffee,
+  2. Coffee & Home Appliances (10 + Best Buy CA Direct): Eight Ounce Coffee,
      Whole Latte Love CA, ECS Coffee, Coffee Addicts CA, Consiglio's Kitchenware,
-     Espresso Planet, Espresso Dolce, Espresso Canada, Coffee Warehouse + Best Buy Canada
+     Espresso Planet, Espresso Dolce, Espresso Canada, Coffee Warehouse,
+     Faema Canada + Best Buy Canada Direct
   3. Outdoor & Fitness (7): Skiis & Biikes, Monod Sports, Chateau Mountain Sports,
      Sunshine & Ski, The Outfitters, The Trail Runner Store, Sojourn Outdoors
-  4. Vitamins & Supplements (4): Lifestyle Markets, Village Vitamin Store,
-     Top Nutrition & Fitness, Natural Vitamin Direct
-  5. Pet Food & Supplies (4): PetMax, Juicy Pet, Pet Cuisine, Pawparazzi Pet
+  4. Vitamins & Supplements (9): Lifestyle Markets, Village Vitamin Store,
+     Top Nutrition & Fitness, Natural Vitamin Direct, Vitamart, VitaminTree,
+     Nutrition House, Goodness Me, Supplement Source
+  5. Pet Food & Supplies (9): PetMax, Juicy Pet, Pet Cuisine, Pawparazzi Pet,
+     Pet Planet, Shop Peluche, PawPawDear, The Dog Bowl, Evolution Raw
+  6. Baby Gear & Strollers (7): Snuggle Bugz, baby enRoute, Active Baby,
+     Juniorbaby, Macklem's Baby, Dear-Born Baby, Little Canadian
 
 Strict quality guards:
   - Rejects refurbished, bundles, multi-packs (2x/6x), kits, minis, samples, refills, spare parts
-  - Category-specific locks: size (K-Beauty), color (Coffee), gender+size+LS/SS+Pro/GTX (Outdoor),
-    dosage+count (Vitamins), pet+weight (Pet)
+  - Category-specific locks: size (K-Beauty), color+model (Coffee/Best Buy), gender+size+LS/SS+Pro/GTX (Outdoor),
+    dosage+count (Vitamins), pet+weight (Pet), product-type+version (Baby Gear)
   - Preserves exact Shopify ?variant=<id> URLs for multi-variant products
   - Rejects any cross-store match where max_price / min_price > 1.85
   - Upserts only 2+ store verified matches and records 1 daily price_history row per listing
@@ -80,6 +85,7 @@ CLUSTERS = [
             ("espresso-dolce", "Espresso Dolce", "https://espressodolce.ca", "/products.json"),
             ("espresso-canada", "Espresso Canada", "https://espressocanada.com", "/products.json"),
             ("coffee-warehouse-ca", "Coffee Warehouse", "https://coffeewarehouse.ca", "/products.json"),
+            ("faema-canada", "Faema Canada", "https://www.faemacanada.com", "/products.json"),
         ],
     },
     {
@@ -109,6 +115,11 @@ CLUSTERS = [
             ("village-vitamin-store", "Village Vitamin Store", "https://villagevitaminstore.ca", "/products.json"),
             ("top-nutrition-ca", "Top Nutrition & Fitness", "https://topnutritionandfitness.com", "/products.json"),
             ("natural-vitamin-direct", "Natural Vitamin Direct", "https://natvd.myshopify.com", "/products.json"),
+            ("vitamart", "Vitamart", "https://www.vitamart.ca", "/products.json"),
+            ("vitamintree", "VitaminTree", "https://www.vitamintree.ca", "/products.json"),
+            ("nutrition-house", "Nutrition House", "https://nutritionhouse.com", "/products.json"),
+            ("goodness-me", "Goodness Me", "https://goodnessme.ca", "/products.json"),
+            ("supplement-source", "Supplement Source", "https://www.supplementsource.ca", "/products.json"),
         ],
     },
     {
@@ -122,6 +133,27 @@ CLUSTERS = [
             ("juicy-pet-ca", "Juicy Pet", "https://juicypet.ca", "/products.json"),
             ("pet-cuisine-ca", "Pet Cuisine", "https://petcuisine.ca", "/products.json"),
             ("pawparazzi-pet-ca", "Pawparazzi Pet", "https://pawparazzipet.ca", "/products.json"),
+            ("pet-planet", "Pet Planet", "https://petplanet.ca", "/products.json"),
+            ("shop-peluche", "Shop Peluche", "https://www.shoppeluche.ca", "/products.json"),
+            ("pawpawdear", "PawPawDear", "https://www.pawpawdear.com", "/products.json"),
+            ("the-dog-bowl", "The Dog Bowl", "https://thedogbowl.ca", "/products.json"),
+            ("evolution-raw", "Evolution Raw", "https://evolutionraw.ca", "/products.json"),
+        ],
+    },
+    {
+        "label": "Baby Gear & Strollers",
+        "category_slug": "baby-gear",
+        "mode": "baby",
+        "prefix": "bg",
+        "max_pages": 12,
+        "stores": [
+            ("snuggle-bugz", "Snuggle Bugz", "https://snugglebugz.ca", "/products.json"),
+            ("baby-enroute", "baby enRoute", "https://www.babyenroute.com", "/products.json"),
+            ("active-baby", "Active Baby", "https://www.activebaby.ca", "/products.json"),
+            ("juniorbaby", "Juniorbaby", "https://www.juniorbaby.com", "/products.json"),
+            ("macklems-baby", "Macklem's Baby", "https://www.macklems.com", "/products.json"),
+            ("dear-born-baby", "Dear-Born Baby", "https://www.dearbornbaby.com", "/products.json"),
+            ("little-canadian", "Little Canadian", "https://www.littlecanadian.ca", "/products.json"),
         ],
     },
 ]
@@ -169,7 +201,7 @@ COFFEE_BRANDS = sorted(
         "oxo", "bodum", "bialetti", "ember", "espro", "kruve", "boon", "jura", "saeco",
         "philips", "smeg", "kitchenaid", "le creuset", "staub", "zwilling", "vitamix",
         "mazzer", "bezzera", "quick mill", "ascaso", "la pavoni", "mahlkonig", "anfim",
-        "urnex", "cafiza", "puly", "brita", "bwt", "miicoffee",
+        "urnex", "cafiza", "puly", "brita", "bwt", "miicoffee", "nespresso", "ninja", "dyson",
     ],
     key=len,
     reverse=True,
@@ -202,6 +234,9 @@ VITAMIN_BRANDS = sorted(
         "preferred nutrition", "health first", "platinum naturals", "cyto-matrix",
         "metagenics", "designs for health", "doctor's best", "doctors best", "life extension",
         "jarrow", "carlson", "barlean's", "land art", "orange naturals",
+        "nutridom", "provita", "hubner", "allmax", "pvl", "mutant", "optimum nutrition",
+        "ghost", "kaizen", "vital proteins", "sports research", "ancient nutrition",
+        "naka", "herbaland", "smartypants", "bell lifestyle", "a.vogel", "avogel",
     ],
     key=len,
     reverse=True,
@@ -217,6 +252,27 @@ PET_BRANDS = sorted(
         "instinct", "merrick", "blue buffalo", "taste of the wild", "earthborn", "kong",
         "ruffwear", "kurgo", "earth rated", "greenies", "whimzees", "c.e.t.", "churu",
         "inaba", "honest kitchen", "smack", "big country raw", "raw performance",
+        "k9 natural", "feline natural", "eukanuba", "rocky mountain dog", "redbarn",
+        "northwest naturals", "vital essentials", "hurtta", "west paw", "chuckit",
+        "benebone", "nylabone", "zesty paws", "naturvet", "petcurean",
+    ],
+    key=len,
+    reverse=True,
+)
+
+BABY_BRANDS = sorted(
+    [
+        "uppababy", "bugaboo", "nuna", "cybex", "clek", "maxi-cosi", "maxi cosi",
+        "stokke", "babybjorn", "baby bjorn", "thule", "veer", "silver cross",
+        "peg perego", "joolz", "babyzen", "britax", "graco", "chicco", "evenflo",
+        "diono", "ergobaby", "moby", "tula", "skip hop", "nanit", "owlet",
+        "happiest baby", "halo", "4moms", "baby brezza", "dr. brown's", "dr browns",
+        "medela", "spectra", "elvie", "haakaa", "frida baby", "fridababy",
+        "kyte baby", "loulou lollipop", "snuggle me", "keekaroo", "bumbo",
+        "oxo tot", "ezpz", "beaba", "bumbleride", "valco baby", "mountain buggy",
+        "joovy", "wonderfold", "lalo", "dadada", "babyletto", "naturepedic",
+        "newton baby", "hatch", "yoto", "tonies", "micro kickboard", "woom", "strider",
+        "petunia pickle bottom", "beluga baby", "boppy", "tommee tippee", "philips avent",
     ],
     key=len,
     reverse=True,
@@ -268,12 +324,24 @@ BRAND_DISPLAY = {
     "nature's way": "Nature's Way",
     "doctor's best": "Doctor's Best",
     "st. francis": "St. Francis Herb Farm",
+    "pvl": "PVL",
+    "allmax": "ALLMAX",
+    "a.vogel": "A.Vogel",
     "hill's": "Hill's",
     "stella & chewy": "Stella & Chewy's",
     "ziwi": "ZIWI Peak",
     "firstmate": "FirstMate",
     "pro plan": "Purina Pro Plan",
     "kong": "KONG",
+    "k9 natural": "K9 Natural",
+    "uppababy": "UPPAbaby",
+    "maxi-cosi": "Maxi-Cosi",
+    "babybjorn": "BabyBjörn",
+    "4moms": "4moms",
+    "dr. brown's": "Dr. Brown's",
+    "oxo tot": "OXO Tot",
+    "ezpz": "ezpz",
+    "frida baby": "Frida Baby",
 }
 
 
@@ -343,7 +411,18 @@ def fetch_shopify_catalog(name: str, base_url: str, endpoint: str, max_pages: in
 def fetch_bestbuy_coffee() -> list[dict[str, Any]]:
     products: list[dict[str, Any]] = []
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    queries = ("Breville", "DeLonghi", "KitchenAid", "Vitamix", "Fellow coffee")
+    queries = (
+        "Breville",
+        "DeLonghi",
+        "KitchenAid",
+        "Vitamix",
+        "Fellow",
+        "Smeg",
+        "Jura",
+        "Philips espresso",
+        "Moccamaster",
+        "Zwilling",
+    )
     seen_skus: set[str] = set()
     for q in queries:
         for page in (1, 2):
@@ -369,7 +448,7 @@ def fetch_bestbuy_coffee() -> list[dict[str, Any]]:
                     price_f = float(price)
                 except (TypeError, ValueError):
                     continue
-                if price_f <= 5.0:
+                if price_f <= 15.0:
                     continue
                 img = item.get("highResImage") or item.get("thumbnailImage")
                 products.append(
@@ -390,7 +469,7 @@ def fetch_bestbuy_coffee() -> list[dict[str, Any]]:
                         ],
                     }
                 )
-            time.sleep(0.3)
+            time.sleep(0.25)
     print(f"  -> Best Buy Canada (Direct): {len(products)} urun indirildi")
     return products
 
@@ -422,11 +501,16 @@ def detect_brand(vendor: str, title: str, brand_list: list[str]) -> Optional[str
                 "doctors best": "doctor's best",
                 "st francis": "st. francis",
                 "now foods": "now",
+                "avogel": "a.vogel",
                 "hills": "hill's",
                 "stella and chewy": "stella & chewy",
                 "ziwi peak": "ziwi",
                 "first mate": "firstmate",
                 "purina pro plan": "pro plan",
+                "maxi cosi": "maxi-cosi",
+                "baby bjorn": "babybjorn",
+                "dr browns": "dr. brown's",
+                "fridababy": "frida baby",
             }
             return aliases.get(norm, norm)
     return None
@@ -532,6 +616,32 @@ def extract_pet_locks(t_low: str) -> tuple[str, Optional[float], str]:
     return f"{pet}|{w_str}", sval, sunit
 
 
+def detect_baby_ptype(t_low: str) -> str:
+    if re.search(r"\b(rain\s*cover|rain\s*shield|footmuff|cup\s*holder|snack\s*tray|organizer|bumper\s*bar|sun\s*canopy|wheel|wheels|seat\s*liner|piggyback|glider\s*board|wheeled\s*board)\b", t_low):
+        return "accessory"
+    if re.search(r"\b(car\s*seat|booster|infant\s*seat|convertible\s*seat)\b", t_low):
+        return "carseat"
+    if re.search(r"\b(travel\s*system)\b", t_low):
+        return "travelsystem"
+    if re.search(r"\b(stroller|jogger|buggy)\b", t_low):
+        return "stroller"
+    if re.search(r"\b(wagon|cruiser)\b", t_low):
+        return "wagon"
+    if re.search(r"\b(bassinet|crib|playard|play\s*yard|pack\s*n\s*play)\b", t_low):
+        return "sleep"
+    if re.search(r"\b(high\s*chair|highchair|tripp\s*trapp)\b", t_low):
+        return "highchair"
+    if re.search(r"\b(carrier|wrap|sling)\b", t_low):
+        return "carrier"
+    if re.search(r"\b(bouncer|swing|rocker)\b", t_low):
+        return "bouncer"
+    if re.search(r"\b(monitor|camera|sock)\b", t_low):
+        return "monitor"
+    if re.search(r"\b(pump|sterilizer|warmer|formula\s*pro)\b", t_low):
+        return "feeding"
+    return "other"
+
+
 def slugify(text: str, max_len: int = 85) -> str:
     s = text.lower()
     s = s.replace("&", "and").replace("'", "").replace("’", "")
@@ -578,17 +688,17 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         if not brand:
             return None
         color_patterns = [
-            ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox)\b"),
-            ("black", r"\b(matte\s*black|thunder\s*black|black|noir)\b"),
-            ("white", r"\b(matte\s*white|polar\s*white|white|blanc)\b"),
-            ("red", r"\b(cherry\s*red|red|crimson|burgundy|flame)\b"),
-            ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite)\b"),
-            ("blue", r"\b(blue|navy|cobalt|teal|turquoise|indigo)\b"),
-            ("green", r"\b(green|olive|forest|sage|mint)\b"),
+            ("stainless", r"\b(stainless\s*steel|brushed\s*steel|stainless|silver|chrome|inox|damson\s*silver)\b"),
+            ("black", r"\b(matte\s*black|thunder\s*black|black\s*truffle|black\s*sesame|black|noir|onyx)\b"),
+            ("white", r"\b(matte\s*white|polar\s*white|sea\s*salt|white|blanc)\b"),
+            ("red", r"\b(cherry\s*red|red|crimson|burgundy|flame|empire\s*red)\b"),
+            ("grey", r"\b(industrial\s*gr[ae]y|gr[ae]y|charcoal|slate|graphite|cast\s*iron)\b"),
+            ("blue", r"\b(blue|navy|cobalt|teal|turquoise|indigo|damson\s*blue)\b"),
+            ("green", r"\b(green|olive|forest|sage|mint|pistachio|matcha)\b"),
             ("yellow", r"\b(yellow|gold|brass|copper|bronze)\b"),
-            ("pink", r"\b(pink|rose|coral)\b"),
+            ("pink", r"\b(pink|rose|coral|blush)\b"),
             ("brown", r"\b(chocolate|brown|espresso\s*brown|walnut|oak|wood|tan|cocoa)\b"),
-            ("beige", r"\b(beige|cream|sand|ivory)\b"),
+            ("beige", r"\b(beige|cream|sand|ivory|almond)\b"),
         ]
         color_key = "nocolor"
         for cname, pat in color_patterns:
@@ -596,15 +706,28 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
                 color_key = cname
                 break
         t = t_low.replace(brand, " ")
-        t = re.sub(r"[^a-z0-9]+", " ", t)
+        # Best Buy CA & Shopify model-code normalization: strip parenthetical/trailing SKU codes
+        # when descriptive model words already exist (e.g. BES870XL, ECAM35020B, KSM150PS)
+        t_no_sku = re.sub(r"\b(?:bes|bcg|bov|bta|bke|ecam|ec|ep|ksm|khm|kfp|ksb|vm)\d{3,5}[a-z0-9]{0,5}\b", " ", t)
+        t_clean = re.sub(r"[^a-z0-9]+", " ", t_no_sku)
         stop = {
             "the", "and", "for", "with", "of", "in", "by", "coffee", "espresso",
-            "machine", "electric", "black", "white", "silver", "stainless", "steel",
-            "chrome", "inox", "red", "cherry", "grey", "gray", "industrial", "blue",
-            "green", "yellow", "pink", "beige", "cream", "thunder", "polar", "chocolate",
-            "brown", "matte", "gloss", "brushed", "edition", "default", "title", "120v", "110v", "ca",
+            "machine", "maker", "brewer", "electric", "automatic", "semi", "super",
+            "built", "conical", "burr", "grinder", "frother", "steam", "wand", "pump",
+            "bar", "15", "19", "20", "watt", "watts", "countertop", "digital",
+            "programmable", "system", "series", "kitchen", "home", "commercial",
+            "black", "truffle", "sesame", "white", "sea", "salt", "silver", "stainless",
+            "steel", "chrome", "inox", "red", "cherry", "empire", "grey", "gray",
+            "industrial", "blue", "damson", "green", "yellow", "pink", "beige", "cream",
+            "thunder", "polar", "chocolate", "brown", "matte", "gloss", "brushed",
+            "polished", "satin", "edition", "default", "title", "120v", "110v", "ca",
+            "canada", "new", "model", "version", "colour", "color", "onyx", "almond",
         }
-        tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
+        tokens = sorted(set(w for w in t_clean.split() if len(w) > 1 and w not in stop and w != brand))
+        if len(tokens) < 2:
+            # Fallback: include SKU/model code if title was short (e.g. "Breville BES870XL")
+            t_fallback = re.sub(r"[^a-z0-9]+", " ", t)
+            tokens = sorted(set(w for w in t_fallback.split() if len(w) > 1 and w not in stop and w != brand))
         if len(tokens) < 2:
             return None
         return f"{brand}|{' '.join(tokens[:5])}|{color_key}", brand, 1.0, "unit"
@@ -667,6 +790,27 @@ def make_match_key(mode: str, vendor: str, title: str, vtitle: str) -> Optional[
         if len(tokens) < 2:
             return None
         return f"{brand}|{' '.join(tokens[:5])}|{spec}", brand, sval, sunit
+
+    if mode == "baby":
+        brand = detect_brand(vendor, full, BABY_BRANDS)
+        if not brand:
+            return None
+        ptype = detect_baby_ptype(t_low)
+        t = t_low.replace(brand, " ")
+        t = re.sub(r"\bsingle[\s-]+to[\s-]+double\b", " ", t)
+        t = re.sub(r"[^a-z0-9]+", " ", t)
+        stop = {
+            "the", "and", "for", "with", "of", "in", "by", "to", "default", "title",
+            "baby", "infant", "toddler", "canada", "new", "2024", "2025", "2026", "2027",
+            "complete", "convertible", "single", "full", "size", "sized", "modular",
+            "luxury", "all", "terrain", "seat", "frame", "edition", "collection",
+            "stroller", "jogger", "car", "high", "chair", "highchair", "carrier",
+            "bouncer", "wagon", "monitor", "crib", "bassinet", "system", "travel",
+        }
+        tokens = sorted(set(w for w in t.split() if len(w) > 1 and w not in stop and w != brand))
+        if len(tokens) < 2:
+            return None
+        return f"{brand}|{ptype}|{' '.join(tokens[:5])}", brand, 1.0, "unit"
 
     # pet
     brand = detect_brand(vendor, full, PET_BRANDS)
@@ -743,7 +887,12 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
     if cluster.get("include_bestbuy") and "best-buy-ca" in store_map_db:
         sources.append(("best-buy-ca", "Best Buy Canada", "https://www.bestbuy.ca", fetch_bestbuy_coffee()))
 
-    min_price = 5.0 if cluster["mode"] == "outdoor" else 2.0
+    if cluster["mode"] == "baby":
+        min_price = 15.0
+    elif cluster["mode"] == "outdoor":
+        min_price = 5.0
+    else:
+        min_price = 2.0
 
     for store_slug, store_name, base_url, catalog in sources:
         for p in catalog:
@@ -883,7 +1032,7 @@ def sync_cluster(cluster: dict[str, Any], store_map_db: dict[str, dict[str, Any]
 def main() -> None:
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise SystemExit("HATA: SUPABASE_URL veya SUPABASE_SERVICE_ROLE_KEY tanimli degil.")
-    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON (FAZ 3 - 31 SHOPIFY + BEST BUY CA) ===")
+    print("=== LOONPRICE $0 ACIK KATALOG & GUNLUK SENKRONIZASYON (FAZ 4 - 49 SHOPIFY + BEST BUY CA) ===")
     stores = sb_get("stores?select=id,slug,name,free_shipping_threshold_cad")
     cats = sb_get("categories?select=id,slug")
     store_map_db = {s["slug"]: s for s in stores}
