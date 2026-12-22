@@ -13,6 +13,11 @@ let priceChartInstance = null;
 let currentPage = 1;
 const PAGE_SIZE = 24;
 
+const CATALOG_CACHE_KEY = "loonprice_catalog_v2";
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const COMPARISON_SELECT =
+  "product_id,product_slug,brand,product_name,size_value,size_unit,image_url,category_slug,category_name,listing_id,store_name,current_price_cad,in_stock,last_checked_at,unit_price_per_100_cad,free_shipping_threshold_cad,target_url";
+
 const STORE_COLORS = {
   "Amazon.ca": "#d9232e",
   "Walmart Canada": "#0071ce",
@@ -43,6 +48,24 @@ const STORE_COLORS = {
   "Coffee Addicts CA": "#78350f",
   "Consiglio's Kitchenware": "#b91c1c",
   "Espresso Planet": "#854d0e",
+  "Espresso Dolce": "#a16207",
+  "Espresso Canada": "#9a3412",
+  "Coffee Warehouse": "#713f12",
+  "Skiis & Biikes": "#0369a1",
+  "Monod Sports": "#1d4ed8",
+  "Chateau Mountain Sports": "#1e40af",
+  "Sunshine & Ski": "#d97706",
+  "The Outfitters": "#047857",
+  "The Trail Runner Store": "#059669",
+  "Sojourn Outdoors": "#0f766e",
+  "Lifestyle Markets": "#16a34a",
+  "Village Vitamin Store": "#65a30d",
+  "Top Nutrition & Fitness": "#0d9488",
+  "Natural Vitamin Direct": "#15803d",
+  "PetMax": "#ea580c",
+  "Juicy Pet": "#e11d48",
+  "Pet Cuisine": "#c2410c",
+  "Pawparazzi Pet": "#9333ea",
 };
 
 function loadSupabaseSDK() {
@@ -54,6 +77,44 @@ function loadSupabaseSDK() {
     s.onerror = () => reject(new Error("Failed to load Supabase SDK"));
     document.head.appendChild(s);
   });
+}
+
+async function ensureSupabaseClient() {
+  if (sb) return sb;
+  const { createClient } = await loadSupabaseSDK();
+  sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  return sb;
+}
+
+function readCatalogCache() {
+  try {
+    const raw = sessionStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed.ts !== "number" ||
+      Date.now() - parsed.ts > CATALOG_CACHE_TTL_MS ||
+      !Array.isArray(parsed.rows) ||
+      !parsed.rows.length
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCatalogCache(categories, rows) {
+  try {
+    sessionStorage.setItem(
+      CATALOG_CACHE_KEY,
+      JSON.stringify({ ts: Date.now(), categories, rows })
+    );
+  } catch {
+    // Ignore storage quota errors on mobile/private browsers
+  }
 }
 
 window.logStoreClick = function (productId, slug, storeName) {
@@ -176,10 +237,11 @@ function ensureFilterControls() {
     footer.innerHTML = `
       <div id="footerLinks" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
         <span>LoonPrice • Independent Canadian Price Tracker • Prices shown in CAD</span>
-        <div style="display:flex;gap:16px;">
+        <div style="display:flex;flex-wrap:wrap;gap:16px;">
           <a href="#" onclick="openInfoModal('about');return false;" style="color:#475569;text-decoration:none;font-weight:600;">About</a>
           <a href="#" onclick="openInfoModal('how');return false;" style="color:#475569;text-decoration:none;font-weight:600;">How It Works</a>
           <a href="#" onclick="openInfoModal('privacy');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Disclosure</a>
+          <a href="#" onclick="openInfoModal('contact');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Contact &amp; Partnerships</a>
         </div>
       </div>
     `;
@@ -210,7 +272,11 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors verified live Canadian retailers daily (18 live Canadian stores including Best Buy Canada, Well.ca, Mikaela Beauty, Sukoshi Mart, Kiyoko Beauty, PinknBlossom, The KShop, Skin.to, Oceanbuy, ECS Coffee, Eight Ounce Coffee, Whole Latte Love CA, Coffee Addicts CA, Consiglio's Kitchenware, Espresso Planet, Familiprix, The Ordinary, and Dyson Canada). In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
+      "Our automated tracker monitors 36 verified live Canadian retailers daily across Beauty &amp; Skincare, Coffee &amp; Home Appliances, Outdoor &amp; Fitness, Vitamins &amp; Supplements, and Pet Food &amp; Supplies. In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
+  } else if (type === "contact") {
+    title.textContent = "Contact & Partnerships";
+    body.innerHTML =
+      "Are you a Canadian retailer, brand, or affiliate partner interested in being featured on LoonPrice, or did you spot a listing we should review?<br><br><strong>Email:</strong> <a href=\"mailto:info@loonprice.com\" style=\"color:#0f172a;font-weight:700;\">info@loonprice.com</a><br><br>We respond to partnership inquiries, retailer catalog requests, and price-accuracy feedback within 1&ndash;2 business days.";
   } else {
     title.textContent = "Privacy, Terms & Affiliate Disclosure";
     body.innerHTML =
@@ -263,7 +329,7 @@ function renderTopDeals() {
   if (!strip) return;
 
   const topDeals = allProducts
-    .filter((p) => p.savings >= 2)
+    .filter((p) => p.savings >= 2 && p.listings.some((l) => l.in_stock))
     .sort((a, b) => b.savings - a.savings)
     .slice(0, 3);
 
@@ -485,7 +551,6 @@ window.resetFilters = function () {
   renderProducts();
 };
 
-
 function ensureMobileTableStyles() {
   if (document.getElementById("loonprice-mobile-table-css")) return;
   const style = document.createElement("style");
@@ -666,10 +731,11 @@ window.openProductModal = async function (productId) {
   }
   document.getElementById("productModal").classList.remove("hidden");
 
+  const client = await ensureSupabaseClient();
   const listingIds = product.listings.map((l) => l.listing_id);
-  const { data: history } = await sb
+  const { data: history } = await client
     .from("price_history")
-    .select("*")
+    .select("listing_id,price_cad,recorded_at")
     .in("listing_id", listingIds)
     .order("recorded_at", { ascending: true });
 
@@ -735,7 +801,6 @@ window.openProductModal = async function (productId) {
   }
 };
 
-
 function setCanonicalUrl(url) {
   let linkEl = document.querySelector('link[rel="canonical"]');
   if (!linkEl) {
@@ -763,7 +828,9 @@ function updateProductSeoAndSchema(product) {
   const canonicalUrl = `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`;
   document.title = `${product.brand} ${product.name} — From $${lowPrice} CAD | LoonPrice`;
   setCanonicalUrl(canonicalUrl);
-  setMetaDescription(`Compare ${product.brand} ${product.name} prices across ${product.listings.length} Canadian retailers starting from $${lowPrice} CAD on LoonPrice.`);
+  setMetaDescription(
+    `Compare ${product.brand} ${product.name} prices across ${product.listings.length} Canadian retailers starting from $${lowPrice} CAD on LoonPrice.`
+  );
 
   let schemaEl = document.getElementById("loonprice-product-schema");
   if (!schemaEl) {
@@ -778,7 +845,7 @@ function updateProductSeoAndSchema(product) {
     name: `${product.brand} ${product.name}`,
     image: product.image_url ? [product.image_url] : [],
     brand: { "@type": "Brand", name: product.brand },
-    sku: product.upc_barcode || product.slug,
+    sku: product.slug,
     offers: {
       "@type": "AggregateOffer",
       url: `https://www.loonprice.com/?product=${encodeURIComponent(product.slug)}`,
@@ -794,15 +861,87 @@ function updateProductSeoAndSchema(product) {
 }
 
 function closeProductModal() {
-  document.title = "LoonPrice — Canadian Price Comparison | Beauty & Personal Care Tech (CAD)";
+  document.title =
+    "LoonPrice — Canadian Price Comparison | Skincare, Outdoor, Coffee, Vitamins & Pet (CAD)";
   setCanonicalUrl("https://www.loonprice.com/");
-  setMetaDescription("Compare Canadian prices in CAD across trusted retailers for Beauty, Skincare, and Personal Care Tech on LoonPrice.");
+  setMetaDescription(
+    "Compare live Canadian prices in CAD across 36 verified retailers for K-Beauty, Outdoor & Fitness, Coffee & Home Appliances, Vitamins, and Pet Supplies on LoonPrice."
+  );
   const schemaEl = document.getElementById("loonprice-product-schema");
   if (schemaEl) schemaEl.remove();
   document.getElementById("productModal").classList.add("hidden");
   const url = new URL(window.location);
   url.searchParams.delete("product");
   window.history.replaceState({}, "", url);
+}
+
+async function fetchAllComparisonRows(client) {
+  const pageSize = 1000;
+  const { data: firstPage, count, error } = await client
+    .from("v_product_comparison")
+    .select(COMPARISON_SELECT, { count: "exact" })
+    .order("product_id", { ascending: true })
+    .order("listing_id", { ascending: true })
+    .range(0, pageSize - 1);
+
+  if (error) throw error;
+  const rows = firstPage ? [...firstPage] : [];
+  if (!firstPage || firstPage.length < pageSize) return rows;
+
+  if (typeof count === "number" && count > pageSize) {
+    const offsets = [];
+    for (let from = pageSize; from < Math.min(count, 50000); from += pageSize) {
+      offsets.push(from);
+    }
+    const pages = await Promise.all(
+      offsets.map((from) =>
+        client
+          .from("v_product_comparison")
+          .select(COMPARISON_SELECT)
+          .order("product_id", { ascending: true })
+          .order("listing_id", { ascending: true })
+          .range(from, from + pageSize - 1)
+      )
+    );
+    for (const res of pages) {
+      if (res.error) throw res.error;
+      if (res.data && res.data.length) rows.push(...res.data);
+    }
+    return rows;
+  }
+
+  // Fallback if count header is unavailable
+  for (let from = pageSize; from < 50000; from += pageSize) {
+    const { data, error: pageErr } = await client
+      .from("v_product_comparison")
+      .select(COMPARISON_SELECT)
+      .order("product_id", { ascending: true })
+      .order("listing_id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (pageErr) throw pageErr;
+    if (!data || !data.length) break;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return rows;
+}
+
+function hydrateCatalog(categories, rows) {
+  minPriceByListing = new Map();
+  allCategories = categories || [];
+  allRows = rows || [];
+  allProducts = groupByProduct(allRows);
+  ensureFilterControls();
+  renderTopDeals();
+  renderTabs();
+  populateFilterDropdowns();
+  renderProducts();
+
+  const targetSlug = new URLSearchParams(window.location.search).get("product");
+  if (targetSlug) {
+    const match = allProducts.find((p) => p.slug === targetSlug);
+    if (match) window.openProductModal(match.product_id);
+  }
 }
 
 async function init() {
@@ -812,58 +951,38 @@ async function init() {
       ? `https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`
       : "https://www.loonprice.com/"
   );
+
+  const cached = readCatalogCache();
+  if (cached) {
+    hydrateCatalog(cached.categories, cached.rows);
+    ensureSupabaseClient().catch(() => {});
+    return;
+  }
+
   const gridEl = document.getElementById("productGrid");
   if (gridEl && !initialSlug) {
     gridEl.innerHTML = `<div class="card" style="grid-column:1 / -1;text-align:center;padding:36px 20px;"><p class="subtitle" style="margin:0;">Loading live Canadian prices (CAD)...</p></div>`;
   }
+
   try {
     if (!SUPABASE_URL || SUPABASE_URL.includes("YOUR_PROJECT_ID")) {
       throw new Error("Update config.js with your Supabase Project URL and Publishable Key.");
     }
-    const { createClient } = await loadSupabaseSDK();
-    sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
-
-    async function fetchAllComparisonRows() {
-      const rows = [];
-      const pageSize = 1000;
-      for (let from = 0; from < 50000; from += pageSize) {
-        const { data, error } = await sb
-          .from("v_product_comparison")
-          .select("*")
-          .order("product_id", { ascending: true })
-          .order("listing_id", { ascending: true })
-          .range(from, from + pageSize - 1);
-        if (error) throw error;
-        if (!data || !data.length) break;
-        rows.push(...data);
-        if (data.length < pageSize) break;
-      }
-      return rows;
-    }
+    const client = await ensureSupabaseClient();
 
     const [catRes, rows] = await Promise.all([
-      sb.from("categories").select("*").order("sort_order", { ascending: true }),
-      fetchAllComparisonRows(),
+      client
+        .from("categories")
+        .select("slug,name_en,is_coming_soon,sort_order")
+        .order("sort_order", { ascending: true }),
+      fetchAllComparisonRows(client),
     ]);
 
     if (catRes.error) throw catRes.error;
 
-    minPriceByListing = new Map();
-
-    allCategories = catRes.data || [];
-    allRows = rows;
-    allProducts = groupByProduct(allRows);
-    ensureFilterControls();
-    renderTopDeals();
-    renderTabs();
-    populateFilterDropdowns();
-    renderProducts();
-
-    const targetSlug = new URLSearchParams(window.location.search).get("product");
-    if (targetSlug) {
-      const match = allProducts.find((p) => p.slug === targetSlug);
-      if (match) window.openProductModal(match.product_id);
-    }
+    const categories = catRes.data || [];
+    writeCatalogCache(categories, rows);
+    hydrateCatalog(categories, rows);
   } catch (err) {
     document.getElementById("productGrid").innerHTML = `
       <div class="card">
@@ -890,7 +1009,8 @@ document.getElementById("waitlistForm").addEventListener("submit", async (e) => 
   const email = document.getElementById("waitlistEmail").value.trim();
   const msg = document.getElementById("waitlistMsg");
   try {
-    const { error } = await sb
+    const client = await ensureSupabaseClient();
+    const { error } = await client
       .from("category_waitlist")
       .insert({ category_slug: activeWaitlistSlug, email });
     msg.textContent = !error
