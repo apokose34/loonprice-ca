@@ -12,6 +12,7 @@ let activeStore = "all";
 let activeWaitlistSlug = "";
 let priceChartInstance = null;
 let currentPage = 1;
+let lastTotalPages = 1;
 const PAGE_SIZE = 24;
 const SERVER_BATCH_SIZE = 120;
 let serverOffset = 0;
@@ -530,6 +531,7 @@ function renderProducts() {
 
   const totalMatches = displayGroups.length;
   const totalPages = Math.max(1, Math.ceil(totalMatches / PAGE_SIZE));
+  lastTotalPages = totalPages;
   if (currentPage > totalPages) currentPage = totalPages;
   const startIdx = (currentPage - 1) * PAGE_SIZE;
   const pageGroups = displayGroups.slice(startIdx, startIdx + PAGE_SIZE);
@@ -610,43 +612,41 @@ function renderPagination(totalMatches, totalPages) {
       "display:flex;justify-content:center;align-items:center;gap:12px;margin:28px 0 10px;flex-wrap:wrap;";
     grid.parentNode.insertBefore(pager, grid.nextSibling);
   }
-  const loadMoreBtn = hasMoreServerResults
-    ? `<button class="tab-btn" style="background:#0f172a;color:#fff;border-color:#0f172a;" ${isLoadingMore ? "disabled" : ""} onclick="loadMoreServerProducts()">${isLoadingMore ? "Loading more..." : "Load More Products +"}</button>`
-    : "";
+  const canGoNext = currentPage < totalPages || hasMoreServerResults;
 
-  if (totalMatches <= PAGE_SIZE) {
+  if (totalMatches <= PAGE_SIZE && !hasMoreServerResults) {
     pager.innerHTML = totalMatches
-      ? `<span style="font-size:13px;color:#64748b;">Showing ${totalMatches} grouped product${totalMatches === 1 ? "" : "s"}</span>${loadMoreBtn}`
+      ? `<span style="font-size:13px;color:#64748b;">Showing all ${totalMatches} matching product${totalMatches === 1 ? "" : "s"}</span>`
       : "";
     return;
   }
   const from = (currentPage - 1) * PAGE_SIZE + 1;
   const to = Math.min(totalMatches, currentPage * PAGE_SIZE);
+  const pagesLabel = hasMoreServerResults ? `${totalPages}+` : `${totalPages}`;
   pager.innerHTML = `
-    <button class="tab-btn" ${currentPage <= 1 ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage - 1})">&larr; Prev</button>
-    <span style="font-size:13px;color:#475569;font-weight:600;">Page ${currentPage} of ${totalPages} (${from}&ndash;${to} of ${totalMatches} loaded)</span>
-    <button class="tab-btn" ${currentPage >= totalPages ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage + 1})">Next &rarr;</button>
-    ${loadMoreBtn}
+    <button class="tab-btn" ${currentPage <= 1 || isLoadingMore ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage - 1})">&larr; Prev</button>
+    <span style="font-size:13px;color:#475569;font-weight:600;">Page ${currentPage} of ${pagesLabel} (${from}&ndash;${to})</span>
+    <button class="tab-btn" ${!canGoNext || isLoadingMore ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage + 1})">${isLoadingMore ? "Loading..." : "Next &rarr;"}</button>
   `;
 }
 
-window.goToPage = function (page) {
-  currentPage = Math.max(1, page);
-  renderProducts();
+window.goToPage = async function (page) {
+  const targetPage = Math.max(1, page);
   const grid = document.getElementById("productGrid");
-  if (grid) grid.scrollIntoView({ behavior: "smooth", block: "start" });
-};
 
-window.loadMoreServerProducts = async function () {
-  if (isLoadingMore || !hasMoreServerResults) return;
-  isLoadingMore = true;
-  renderProducts();
-  try {
-    await runServerSearch({ reset: false });
-  } finally {
-    isLoadingMore = false;
+  if (targetPage > lastTotalPages && hasMoreServerResults && !isLoadingMore) {
+    isLoadingMore = true;
     renderProducts();
+    try {
+      await runServerSearch({ reset: false });
+    } finally {
+      isLoadingMore = false;
+    }
   }
+
+  currentPage = targetPage;
+  renderProducts();
+  if (grid) grid.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
 window.resetFilters = function () {
