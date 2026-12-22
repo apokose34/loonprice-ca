@@ -1193,21 +1193,40 @@ async function runServerSearch({ reset = true, refreshMeta = false } = {}) {
   }
 }
 
+function slugToBrandQuery(slug) {
+  const clean = String(slug || "").trim().toLowerCase();
+  if (clean === "arcteryx" || clean === "arc-teryx") return "Arc'teryx";
+  return clean.replace(/-/g, " ");
+}
+
 async function init() {
   const params = new URLSearchParams(window.location.search);
+  const pathMatchCat = window.location.pathname.match(/^\/category\/([^/]+)\/?$/i);
+  const pathMatchBrand = window.location.pathname.match(/^\/brand\/([^/]+)\/?$/i);
   const initialSlug = params.get("product");
-  const initialCat = params.get("category");
+  const initialCat = (pathMatchCat ? decodeURIComponent(pathMatchCat[1]) : params.get("category") || "").trim().toLowerCase();
+  const initialBrandSlug = (pathMatchBrand ? decodeURIComponent(pathMatchBrand[1]) : params.get("brand") || "").trim().toLowerCase();
+  const initialBrandQuery = initialBrandSlug ? slugToBrandQuery(initialBrandSlug) : "";
   const initialDeals = params.get("deals");
-  if (initialCat) activeCategory = initialCat;
 
-  setCanonicalUrl(
-    initialSlug
-      ? `https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`
-      : "https://www.loonprice.com/"
-  );
+  if (initialCat) activeCategory = initialCat;
+  if (initialBrandQuery) {
+    const searchEl = document.getElementById("searchInput");
+    if (searchEl) searchEl.value = initialBrandQuery;
+  }
+
+  if (initialSlug) {
+    setCanonicalUrl(`https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`);
+  } else if (pathMatchCat && initialCat) {
+    setCanonicalUrl(`https://www.loonprice.com/category/${encodeURIComponent(initialCat)}`);
+  } else if (pathMatchBrand && initialBrandSlug) {
+    setCanonicalUrl(`https://www.loonprice.com/brand/${encodeURIComponent(initialBrandSlug)}`);
+  } else {
+    setCanonicalUrl("https://www.loonprice.com/");
+  }
 
   const cached = readCatalogCache();
-  if (cached && !initialSlug && !initialCat) {
+  if (cached && !initialSlug && !initialCat && !initialBrandQuery) {
     serverCategoryCounts = cached.categoryCounts || {};
     liveStoreCount = Number(cached.storeCount || 0);
     serverMetaBrands = Array.isArray(cached.metaBrands) ? cached.metaBrands : [];
@@ -1250,7 +1269,7 @@ async function init() {
       client.rpc("get_loonprice_category_counts"),
       client.rpc("search_loonprice_catalog", {
         p_category: catParam,
-        p_query: null,
+        p_query: initialBrandQuery || null,
         p_sort: "featured",
         p_limit: SERVER_BATCH_SIZE,
         p_offset: 0,
@@ -1299,7 +1318,7 @@ async function init() {
     const returnedPids = new Set(firstRows.map((r) => r.product_id));
     serverOffset = returnedPids.size;
 
-    if (activeCategory === "all") {
+    if (activeCategory === "all" && !initialBrandQuery) {
       writeCatalogCache(
         categories,
         firstRows,
