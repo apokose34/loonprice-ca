@@ -13,7 +13,7 @@ let priceChartInstance = null;
 let currentPage = 1;
 const PAGE_SIZE = 24;
 
-const CATALOG_CACHE_KEY = "loonprice_catalog_v2";
+const CATALOG_CACHE_KEY = "loonprice_catalog_v3";
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const COMPARISON_SELECT =
   "product_id,product_slug,brand,product_name,size_value,size_unit,image_url,category_slug,category_name,listing_id,store_name,current_price_cad,in_stock,last_checked_at,unit_price_per_100_cad,free_shipping_threshold_cad,target_url";
@@ -367,7 +367,7 @@ function renderTopDeals() {
   `;
 }
 
-function renderTabs() {
+function renderTabs(isPartial = false) {
   const nav = document.getElementById("categoryTabs");
   const grouped = allProducts;
   const counts = {};
@@ -375,8 +375,9 @@ function renderTabs() {
     counts[p.category_slug] = (counts[p.category_slug] || 0) + 1;
   }
 
+  const suffix = isPartial ? "+" : "";
   const buttons = [
-    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${grouped.length})</button>`,
+    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${grouped.length}${suffix})</button>`,
   ];
   for (const cat of allCategories) {
     if (cat.is_coming_soon) {
@@ -386,7 +387,7 @@ function renderTabs() {
     } else {
       const cnt = counts[cat.slug] || 0;
       buttons.push(
-        `<button class="tab-btn ${activeCategory === cat.slug ? "active" : ""}" data-slug="${cat.slug}">${cat.name_en} (${cnt})</button>`
+        `<button class="tab-btn ${activeCategory === cat.slug ? "active" : ""}" data-slug="${cat.slug}">${cat.name_en}${isPartial && cnt === 0 ? "" : ` (${cnt}${suffix})`}</button>`
       );
     }
   }
@@ -397,7 +398,7 @@ function renderTabs() {
       activeCategory = btn.dataset.slug;
       activeBrand = "all";
       currentPage = 1;
-      renderTabs();
+      renderTabs(isPartial);
       populateFilterDropdowns();
       renderProducts();
     });
@@ -875,26 +876,15 @@ function closeProductModal() {
   window.history.replaceState({}, "", url);
 }
 
-async function fetchAllComparisonRows(client) {
+async function fetchRemainingComparisonRows(client, initialRows, startOffset) {
   const pageSize = 1000;
-  const { data: firstPage, count, error } = await client
-    .from("v_product_comparison")
-    .select(COMPARISON_SELECT, { count: "exact" })
-    .order("product_id", { ascending: true })
-    .order("listing_id", { ascending: true })
-    .range(0, pageSize - 1);
+  const rows = [...initialRows];
+  let offset = startOffset;
 
-  if (error) throw error;
-  const rows = firstPage ? [...firstPage] : [];
-  if (!firstPage || firstPage.length < pageSize) return rows;
-
-  if (typeof count === "number" && count > pageSize) {
-    const offsets = [];
-    for (let from = pageSize; from < Math.min(count, 50000); from += pageSize) {
-      offsets.push(from);
-    }
-    const pages = await Promise.all(
-      offsets.map((from) =>
+  while (offset < 50000) {
+    const batchOffsets = [offset, offset + pageSize, offset + pageSize * 2, offset + pageSize * 3];
+    const results = await Promise.all(
+      batchOffsets.map((from) =>
         client
           .from("v_product_comparison")
           .select(COMPARISON_SELECT)
@@ -903,44 +893,38 @@ async function fetchAllComparisonRows(client) {
           .range(from, from + pageSize - 1)
       )
     );
-    for (const res of pages) {
+
+    let reachedEnd = false;
+    for (const res of results) {
       if (res.error) throw res.error;
-      if (res.data && res.data.length) rows.push(...res.data);
+      const chunk = res.data || [];
+      if (chunk.length) rows.push(...chunk);
+      if (chunk.length < pageSize) reachedEnd = true;
     }
-    return rows;
+    if (reachedEnd) break;
+    offset += pageSize * batchOffsets.length;
   }
 
-  // Fallback if count header is unavailable
-  for (let from = pageSize; from < 50000; from += pageSize) {
-    const { data, error: pageErr } = await client
-      .from("v_product_comparison")
-      .select(COMPARISON_SELECT)
-      .order("product_id", { ascending: true })
-      .order("listing_id", { ascending: true })
-      .range(from, from + pageSize - 1);
-    if (pageErr) throw pageErr;
-    if (!data || !data.length) break;
-    rows.push(...data);
-    if (data.length < pageSize) break;
-  }
   return rows;
 }
 
-function hydrateCatalog(categories, rows) {
+function hydrateCatalog(categories, rows, { isPartial = false, openInitialSlug = true } = {}) {
   minPriceByListing = new Map();
   allCategories = categories || [];
   allRows = rows || [];
   allProducts = groupByProduct(allRows);
   ensureFilterControls();
   renderTopDeals();
-  renderTabs();
+  renderTabs(isPartial);
   populateFilterDropdowns();
   renderProducts();
 
-  const targetSlug = new URLSearchParams(window.location.search).get("product");
-  if (targetSlug) {
-    const match = allProducts.find((p) => p.slug === targetSlug);
-    if (match) window.openProductModal(match.product_id);
+  if (openInitialSlug) {
+    const targetSlug = new URLSearchParams(window.location.search).get("product");
+    if (targetSlug) {
+      const match = allProducts.find((p) => p.slug === targetSlug);
+      if (match) window.openProductModal(match.product_id);
+    }
   }
 }
 
@@ -954,7 +938,7 @@ async function init() {
 
   const cached = readCatalogCache();
   if (cached) {
-    hydrateCatalog(cached.categories, cached.rows);
+    hydrateCatalog(cached.categories, cached.rows, { isPartial: false, openInitialSlug: true });
     ensureSupabaseClient().catch(() => {});
     return;
   }
@@ -969,20 +953,65 @@ async function init() {
       throw new Error("Update config.js with your Supabase Project URL and Publishable Key.");
     }
     const client = await ensureSupabaseClient();
+    const FIRST_CHUNK = 250;
 
-    const [catRes, rows] = await Promise.all([
+    const stage1Calls = [
       client
         .from("categories")
         .select("slug,name_en,is_coming_soon,sort_order")
         .order("sort_order", { ascending: true }),
-      fetchAllComparisonRows(client),
-    ]);
+      client
+        .from("v_product_comparison")
+        .select(COMPARISON_SELECT)
+        .order("product_id", { ascending: true })
+        .order("listing_id", { ascending: true })
+        .range(0, FIRST_CHUNK - 1),
+    ];
 
+    if (initialSlug) {
+      stage1Calls.push(
+        client
+          .from("v_product_comparison")
+          .select(COMPARISON_SELECT)
+          .eq("product_slug", initialSlug)
+      );
+    }
+
+    const [catRes, firstRes, slugRes] = await Promise.all(stage1Calls);
     if (catRes.error) throw catRes.error;
+    if (firstRes.error) throw firstRes.error;
 
     const categories = catRes.data || [];
-    writeCatalogCache(categories, rows);
-    hydrateCatalog(categories, rows);
+    const firstRows = firstRes.data || [];
+    const slugRows = slugRes && !slugRes.error && slugRes.data ? slugRes.data : [];
+
+    // Instant first paint with the first 250 rows (plus direct ?product= target if present)
+    const seenIds = new Set(firstRows.map((r) => r.listing_id));
+    const initialCombined = [...firstRows];
+    for (const r of slugRows) {
+      if (!seenIds.has(r.listing_id)) initialCombined.push(r);
+    }
+
+    const hasMore = firstRows.length === FIRST_CHUNK;
+    hydrateCatalog(categories, initialCombined, {
+      isPartial: hasMore,
+      openInitialSlug: true,
+    });
+
+    if (!hasMore) {
+      writeCatalogCache(categories, firstRows);
+      return;
+    }
+
+    // Stage 2: silently load the rest of the catalog in parallel without blocking UI
+    const fullRows = await fetchRemainingComparisonRows(client, firstRows, FIRST_CHUNK);
+    writeCatalogCache(categories, fullRows);
+
+    const modalOpen = !document.getElementById("productModal").classList.contains("hidden");
+    hydrateCatalog(categories, fullRows, {
+      isPartial: false,
+      openInitialSlug: !modalOpen,
+    });
   } catch (err) {
     document.getElementById("productGrid").innerHTML = `
       <div class="card">
