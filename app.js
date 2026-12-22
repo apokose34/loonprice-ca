@@ -238,9 +238,10 @@ function ensureFilterControls() {
       <div id="footerLinks" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
         <span>LoonPrice • Independent Canadian Price Tracker • Prices shown in CAD</span>
         <div style="display:flex;flex-wrap:wrap;gap:16px;">
-          <a href="#" onclick="openInfoModal('about');return false;" style="color:#475569;text-decoration:none;font-weight:600;">About</a>
+          <a href="/about" style="color:#475569;text-decoration:none;font-weight:600;">About</a>
           <a href="#" onclick="openInfoModal('how');return false;" style="color:#475569;text-decoration:none;font-weight:600;">How It Works</a>
-          <a href="#" onclick="openInfoModal('privacy');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Disclosure</a>
+          <a href="/privacy" style="color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Disclosure</a>
+          <a href="/terms" style="color:#475569;text-decoration:none;font-weight:600;">Terms of Use</a>
           <a href="#" onclick="openInfoModal('contact');return false;" style="color:#475569;text-decoration:none;font-weight:600;">Contact &amp; Partnerships</a>
         </div>
       </div>
