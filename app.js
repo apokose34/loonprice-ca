@@ -13,8 +13,15 @@ let activeWaitlistSlug = "";
 let priceChartInstance = null;
 let currentPage = 1;
 const PAGE_SIZE = 24;
+const SERVER_BATCH_SIZE = 120;
+let serverOffset = 0;
+let hasMoreServerResults = false;
+let isLoadingMore = false;
+let serverCategoryCounts = {};
+let searchRequestSeq = 0;
+let searchDebounceTimer = null;
 
-const CATALOG_CACHE_KEY = "loonprice_catalog_v4";
+const CATALOG_CACHE_KEY = "loonprice_catalog_v5";
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const COMPARISON_SELECT =
   "product_id,product_slug,brand,product_name,size_value,size_unit,image_url,category_slug,category_name,listing_id,store_name,current_price_cad,in_stock,last_checked_at,unit_price_per_100_cad,free_shipping_threshold_cad,target_url";
@@ -107,11 +114,11 @@ function readCatalogCache() {
   }
 }
 
-function writeCatalogCache(categories, rows) {
+function writeCatalogCache(categories, rows, categoryCounts = {}) {
   try {
     sessionStorage.setItem(
       CATALOG_CACHE_KEY,
-      JSON.stringify({ ts: Date.now(), categories, rows })
+      JSON.stringify({ ts: Date.now(), categories, rows, categoryCounts })
     );
   } catch {
     // Ignore storage quota errors on mobile/private browsers
@@ -445,17 +452,19 @@ function renderTopDeals() {
   `;
 }
 
-function renderTabs(isPartial = false) {
+function renderTabs() {
   const nav = document.getElementById("categoryTabs");
-  const groups = Array.from(variantGroupsByKey.values());
-  const counts = {};
-  for (const g of groups) {
-    counts[g.category_slug] = (counts[g.category_slug] || 0) + 1;
+  const hasServerCounts = Object.keys(serverCategoryCounts).length > 0;
+  const counts = hasServerCounts ? serverCategoryCounts : {};
+  if (!hasServerCounts) {
+    for (const p of allProducts) {
+      counts[p.category_slug] = (counts[p.category_slug] || 0) + 1;
+    }
   }
+  const totalCount = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
 
-  const suffix = isPartial ? "+" : "";
   const buttons = [
-    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${groups.length}${suffix})</button>`,
+    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${totalCount.toLocaleString("en-CA")})</button>`,
   ];
   for (const cat of allCategories) {
     if (cat.is_coming_soon) {
@@ -463,9 +472,9 @@ function renderTabs(isPartial = false) {
         `<button class="tab-btn" data-soon="${cat.slug}" data-title="${cat.name_en}">${cat.name_en}<span class="soon-badge">Soon</span></button>`
       );
     } else {
-      const cnt = counts[cat.slug] || 0;
+      const cnt = Number(counts[cat.slug] || 0);
       buttons.push(
-        `<button class="tab-btn ${activeCategory === cat.slug ? "active" : ""}" data-slug="${cat.slug}">${cat.name_en}${isPartial && cnt === 0 ? "" : ` (${cnt}${suffix})`}</button>`
+        `<button class="tab-btn ${activeCategory === cat.slug ? "active" : ""}" data-slug="${cat.slug}">${cat.name_en} (${cnt.toLocaleString("en-CA")})</button>`
       );
     }
   }
@@ -475,10 +484,10 @@ function renderTabs(isPartial = false) {
     btn.addEventListener("click", () => {
       activeCategory = btn.dataset.slug;
       activeBrand = "all";
+      activeStore = "all";
       currentPage = 1;
-      renderTabs(isPartial);
-      populateFilterDropdowns();
-      renderProducts();
+      renderTabs();
+      runServerSearch({ reset: true });
     });
   });
 
@@ -601,9 +610,13 @@ function renderPagination(totalMatches, totalPages) {
       "display:flex;justify-content:center;align-items:center;gap:12px;margin:28px 0 10px;flex-wrap:wrap;";
     grid.parentNode.insertBefore(pager, grid.nextSibling);
   }
+  const loadMoreBtn = hasMoreServerResults
+    ? `<button class="tab-btn" style="background:#0f172a;color:#fff;border-color:#0f172a;" ${isLoadingMore ? "disabled" : ""} onclick="loadMoreServerProducts()">${isLoadingMore ? "Loading more..." : "Load More Products +"}</button>`
+    : "";
+
   if (totalMatches <= PAGE_SIZE) {
     pager.innerHTML = totalMatches
-      ? `<span style="font-size:13px;color:#64748b;">Showing all ${totalMatches} live products</span>`
+      ? `<span style="font-size:13px;color:#64748b;">Showing ${totalMatches} grouped product${totalMatches === 1 ? "" : "s"}</span>${loadMoreBtn}`
       : "";
     return;
   }
@@ -611,8 +624,9 @@ function renderPagination(totalMatches, totalPages) {
   const to = Math.min(totalMatches, currentPage * PAGE_SIZE);
   pager.innerHTML = `
     <button class="tab-btn" ${currentPage <= 1 ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage - 1})">&larr; Prev</button>
-    <span style="font-size:13px;color:#475569;font-weight:600;">Page ${currentPage} of ${totalPages} (${from}&ndash;${to} of ${totalMatches} products)</span>
+    <span style="font-size:13px;color:#475569;font-weight:600;">Page ${currentPage} of ${totalPages} (${from}&ndash;${to} of ${totalMatches} loaded)</span>
     <button class="tab-btn" ${currentPage >= totalPages ? "disabled style='opacity:0.45;cursor:not-allowed;'" : ""} onclick="goToPage(${currentPage + 1})">Next &rarr;</button>
+    ${loadMoreBtn}
   `;
 }
 
@@ -623,6 +637,18 @@ window.goToPage = function (page) {
   if (grid) grid.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
+window.loadMoreServerProducts = async function () {
+  if (isLoadingMore || !hasMoreServerResults) return;
+  isLoadingMore = true;
+  renderProducts();
+  try {
+    await runServerSearch({ reset: false });
+  } finally {
+    isLoadingMore = false;
+    renderProducts();
+  }
+};
+
 window.resetFilters = function () {
   activeCategory = "all";
   activeBrand = "all";
@@ -631,8 +657,7 @@ window.resetFilters = function () {
   document.getElementById("searchInput").value = "";
   document.getElementById("sortSelect").value = "featured";
   renderTabs();
-  populateFilterDropdowns();
-  renderProducts();
+  runServerSearch({ reset: true });
 };
 
 function ensureMobileTableStyles() {
@@ -997,47 +1022,27 @@ function closeProductModal() {
   window.history.replaceState({}, "", url);
 }
 
-async function fetchRemainingComparisonRows(client, initialRows, startOffset) {
-  const pageSize = 1000;
-  const rows = [...initialRows];
-  let offset = startOffset;
-
-  while (offset < 50000) {
-    const batchOffsets = [offset, offset + pageSize, offset + pageSize * 2, offset + pageSize * 3];
-    const results = await Promise.all(
-      batchOffsets.map((from) =>
-        client
-          .from("v_product_comparison")
-          .select(COMPARISON_SELECT)
-          .order("product_id", { ascending: true })
-          .order("listing_id", { ascending: true })
-          .range(from, from + pageSize - 1)
-      )
-    );
-
-    let reachedEnd = false;
-    for (const res of results) {
-      if (res.error) throw res.error;
-      const chunk = res.data || [];
-      if (chunk.length) rows.push(...chunk);
-      if (chunk.length < pageSize) reachedEnd = true;
-    }
-    if (reachedEnd) break;
-    offset += pageSize * batchOffsets.length;
-  }
-
-  return rows;
+function mapRpcSort(uiSort) {
+  if (uiSort === "price-asc" || uiSort === "unit-asc") return uiSort;
+  return "featured";
 }
 
-function hydrateCatalog(categories, rows, { isPartial = false, openInitialSlug = true } = {}) {
+function hydrateCatalog(
+  categories,
+  rows,
+  { openInitialSlug = true, updateDeals = true, countDistinctReturned = null } = {}
+) {
   minPriceByListing = new Map();
-  allCategories = categories || [];
+  if (categories) allCategories = categories;
   allRows = rows || [];
   allProducts = groupByProduct(allRows);
   variantGroupsByKey = buildVariantGroups(allProducts);
+  if (countDistinctReturned !== null) {
+    hasMoreServerResults = countDistinctReturned >= SERVER_BATCH_SIZE;
+  }
   ensureFilterControls();
-  renderTopDeals();
-  renderTabs(isPartial);
+  if (updateDeals) renderTopDeals();
+  renderTabs();
   populateFilterDropdowns();
   renderProducts();
 
@@ -1050,6 +1055,64 @@ function hydrateCatalog(categories, rows, { isPartial = false, openInitialSlug =
   }
 }
 
+async function runServerSearch({ reset = true } = {}) {
+  const reqId = ++searchRequestSeq;
+  const query = (document.getElementById("searchInput")?.value || "").trim();
+  const sort = document.getElementById("sortSelect")?.value || "featured";
+  const offset = reset ? 0 : serverOffset;
+
+  if (reset) {
+    const gridEl = document.getElementById("productGrid");
+    if (gridEl) {
+      gridEl.innerHTML = `<div class="card" style="grid-column:1 / -1;text-align:center;padding:32px 20px;"><p class="subtitle" style="margin:0;">Searching live Canadian prices (CAD)...</p></div>`;
+    }
+  }
+
+  try {
+    const client = await ensureSupabaseClient();
+    const { data, error } = await client.rpc("search_loonprice_catalog", {
+      p_category: activeCategory === "all" ? null : activeCategory,
+      p_query: query || null,
+      p_sort: mapRpcSort(sort),
+      p_limit: SERVER_BATCH_SIZE,
+      p_offset: offset,
+    });
+    if (error) throw error;
+    if (reqId !== searchRequestSeq) return;
+
+    const batchRows = data || [];
+    const returnedProductIds = new Set(batchRows.map((r) => r.product_id));
+    serverOffset = offset + returnedProductIds.size;
+
+    let combinedRows = batchRows;
+    if (!reset) {
+      const seenListings = new Set(allRows.map((r) => r.listing_id));
+      combinedRows = [...allRows];
+      for (const r of batchRows) {
+        if (!seenListings.has(r.listing_id)) {
+          seenListings.add(r.listing_id);
+          combinedRows.push(r);
+        }
+      }
+    } else {
+      currentPage = 1;
+    }
+
+    hydrateCatalog(null, combinedRows, {
+      openInitialSlug: false,
+      updateDeals: false,
+      countDistinctReturned: returnedProductIds.size,
+    });
+  } catch (err) {
+    if (reqId !== searchRequestSeq) return;
+    document.getElementById("productGrid").innerHTML = `
+      <div class="card">
+        <h3>Search Notice</h3>
+        <p class="subtitle">${err.message || "Unable to search products right now."}</p>
+      </div>`;
+  }
+}
+
 async function init() {
   const initialSlug = new URLSearchParams(window.location.search).get("product");
   setCanonicalUrl(
@@ -1059,8 +1122,15 @@ async function init() {
   );
 
   const cached = readCatalogCache();
-  if (cached) {
-    hydrateCatalog(cached.categories, cached.rows, { isPartial: false, openInitialSlug: true });
+  if (cached && !initialSlug) {
+    serverCategoryCounts = cached.categoryCounts || {};
+    const cachedPids = new Set((cached.rows || []).map((r) => r.product_id));
+    serverOffset = cachedPids.size;
+    hydrateCatalog(cached.categories, cached.rows, {
+      openInitialSlug: false,
+      updateDeals: true,
+      countDistinctReturned: cachedPids.size,
+    });
     ensureSupabaseClient().catch(() => {});
     return;
   }
@@ -1075,23 +1145,24 @@ async function init() {
       throw new Error("Update config.js with your Supabase Project URL and Publishable Key.");
     }
     const client = await ensureSupabaseClient();
-    const FIRST_CHUNK = 250;
 
-    const stage1Calls = [
+    const calls = [
       client
         .from("categories")
         .select("slug,name_en,is_coming_soon,sort_order")
         .order("sort_order", { ascending: true }),
-      client
-        .from("v_product_comparison")
-        .select(COMPARISON_SELECT)
-        .order("product_id", { ascending: true })
-        .order("listing_id", { ascending: true })
-        .range(0, FIRST_CHUNK - 1),
+      client.rpc("get_loonprice_category_counts"),
+      client.rpc("search_loonprice_catalog", {
+        p_category: null,
+        p_query: null,
+        p_sort: "featured",
+        p_limit: SERVER_BATCH_SIZE,
+        p_offset: 0,
+      }),
     ];
 
     if (initialSlug) {
-      stage1Calls.push(
+      calls.push(
         client
           .from("v_product_comparison")
           .select(COMPARISON_SELECT)
@@ -1099,11 +1170,19 @@ async function init() {
       );
     }
 
-    const [catRes, firstRes, slugRes] = await Promise.all(stage1Calls);
+    const [catRes, countRes, firstRes, slugRes] = await Promise.all(calls);
     if (catRes.error) throw catRes.error;
     if (firstRes.error) throw firstRes.error;
 
     const categories = catRes.data || [];
+    const countsMap = {};
+    if (countRes && !countRes.error && Array.isArray(countRes.data)) {
+      for (const row of countRes.data) {
+        countsMap[row.category_slug] = Number(row.product_count || 0);
+      }
+    }
+    serverCategoryCounts = countsMap;
+
     const firstRows = firstRes.data || [];
     const slugRows = slugRes && !slugRes.error && slugRes.data ? slugRes.data : [];
 
@@ -1113,24 +1192,14 @@ async function init() {
       if (!seenIds.has(r.listing_id)) initialCombined.push(r);
     }
 
-    const hasMore = firstRows.length === FIRST_CHUNK;
+    const returnedPids = new Set(firstRows.map((r) => r.product_id));
+    serverOffset = returnedPids.size;
+
+    writeCatalogCache(categories, firstRows, countsMap);
     hydrateCatalog(categories, initialCombined, {
-      isPartial: hasMore,
       openInitialSlug: true,
-    });
-
-    if (!hasMore) {
-      writeCatalogCache(categories, firstRows);
-      return;
-    }
-
-    const fullRows = await fetchRemainingComparisonRows(client, firstRows, FIRST_CHUNK);
-    writeCatalogCache(categories, fullRows);
-
-    const modalOpen = !document.getElementById("productModal").classList.contains("hidden");
-    hydrateCatalog(categories, fullRows, {
-      isPartial: false,
-      openInitialSlug: !modalOpen,
+      updateDeals: true,
+      countDistinctReturned: returnedPids.size,
     });
   } catch (err) {
     document.getElementById("productGrid").innerHTML = `
@@ -1142,12 +1211,15 @@ async function init() {
 }
 
 document.getElementById("searchInput").addEventListener("input", () => {
-  currentPage = 1;
-  renderProducts();
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    currentPage = 1;
+    runServerSearch({ reset: true });
+  }, 260);
 });
 document.getElementById("sortSelect").addEventListener("change", () => {
   currentPage = 1;
-  renderProducts();
+  runServerSearch({ reset: true });
 });
 document.getElementById("closeModal").addEventListener("click", closeProductModal);
 document.getElementById("closeWaitlist").addEventListener("click", () => {
