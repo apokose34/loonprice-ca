@@ -1,0 +1,67 @@
+name: Test New Canadian Stores (Phase 4)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe 24 Canadian Shopify Stores
+        run: |
+          python3 - << 'EOF'
+          import requests
+
+          UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+          CANDIDATES = [
+              # Vitamins & Supplements
+              ("Vitamins", "Vitamart", "https://www.vitamart.ca"),
+              ("Vitamins", "Vitasave", "https://www.vitasave.ca"),
+              ("Vitamins", "VitaminTree", "https://www.vitamintree.ca"),
+              ("Vitamins", "Nutrition House", "https://nutritionhouse.com"),
+              ("Vitamins", "Healthy Planet", "https://www.healthyplanetcanada.com"),
+              ("Vitamins", "Goodness Me", "https://goodnessme.ca"),
+              ("Vitamins", "Supplement Source", "https://www.supplementsource.ca"),
+              # Pet Food & Supplies
+              ("Pet", "Pet Planet", "https://petplanet.ca"),
+              ("Pet", "Shop Peluche", "https://www.shoppeluche.ca"),
+              ("Pet", "PawPawDear", "https://www.pawpawdear.com"),
+              ("Pet", "The Dog Bowl", "https://thedogbowl.ca"),
+              ("Pet", "Evolution Raw", "https://evolutionraw.ca"),
+              ("Pet", "Homes Alive Pets", "https://www.homesalive.ca"),
+              # Coffee & Home Appliances
+              ("Coffee", "Faema Canada", "https://www.faemacanada.com"),
+              ("Coffee", "iDrinkCoffee", "https://idrinkcoffee.com"),
+              ("Coffee", "Williams Food Equipment", "https://www.williamsfoodequipment.com"),
+              # Baby Gear & Strollers (Yeni 6. Kategori)
+              ("Baby", "Snuggle Bugz", "https://snugglebugz.ca"),
+              ("Baby", "baby enRoute", "https://www.babyenroute.com"),
+              ("Baby", "Active Baby", "https://www.activebaby.ca"),
+              ("Baby", "Juniorbaby", "https://www.juniorbaby.com"),
+              ("Baby", "Macklem's Baby", "https://www.macklems.com"),
+              ("Baby", "West Coast Kids", "https://www.westcoastkids.ca"),
+              ("Baby", "Dear-Born Baby", "https://www.dearbornbaby.com"),
+              ("Baby", "Little Canadian", "https://www.littlecanadian.ca"),
+          ]
+
+          for cat, name, base in CANDIDATES:
+              ok = False
+              for ep in ("/products.json", "/collections/all/products.json"):
+                  url = f"{base}{ep}?limit=5"
+                  try:
+                      r = requests.get(url, headers={"User-Agent": UA, "Accept": "application/json"}, timeout=12)
+                      if r.ok:
+                          data = r.json()
+                          prods = data.get("products") or []
+                          if prods:
+                              sample = prods[0]
+                              title = (sample.get("title") or "")[:40]
+                              price = (sample.get("variants") or [{}])[0].get("price", "?")
+                              print(f"OPEN  | {cat:8} | {name:24} | {ep:30} | ex: {title} (${price})")
+                              ok = True
+                              break
+                  except Exception:
+                      pass
+              if not ok:
+                  print(f"BLOCK | {cat:8} | {name:24} | kapali veya Shopify degil")
+          EOF
