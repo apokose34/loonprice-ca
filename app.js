@@ -19,6 +19,7 @@ let serverOffset = 0;
 let hasMoreServerResults = false;
 let isLoadingMore = false;
 let serverCategoryCounts = {};
+let liveStoreCount = 0;
 let searchRequestSeq = 0;
 let searchDebounceTimer = null;
 
@@ -115,14 +116,29 @@ function readCatalogCache() {
   }
 }
 
-function writeCatalogCache(categories, rows, categoryCounts = {}) {
+function writeCatalogCache(categories, rows, categoryCounts = {}, storeCount = 0) {
   try {
     sessionStorage.setItem(
       CATALOG_CACHE_KEY,
-      JSON.stringify({ ts: Date.now(), categories, rows, categoryCounts })
+      JSON.stringify({ ts: Date.now(), categories, rows, categoryCounts, storeCount })
     );
   } catch {
     // Ignore storage quota errors on mobile/private browsers
+  }
+}
+
+function updateHeroStats() {
+  const prodEl = document.getElementById("liveProductCount");
+  const storeEl = document.getElementById("liveRetailerCount");
+  const totalProducts = Object.values(serverCategoryCounts || {}).reduce(
+    (sum, n) => sum + Number(n || 0),
+    0
+  );
+  if (prodEl && totalProducts > 0) {
+    prodEl.textContent = totalProducts.toLocaleString("en-CA");
+  }
+  if (storeEl && liveStoreCount > 0) {
+    storeEl.textContent = String(liveStoreCount);
   }
 }
 
@@ -937,13 +953,49 @@ window.openProductModal = async function (productId) {
     chartCanvas.style.display = "block";
     noticeEl.style.display = "none";
     const ctx = chartCanvas.getContext("2d");
+    const isMobile = window.innerWidth < 640;
     priceChartInstance = new Chart(ctx, {
       type: "line",
       data: {
         labels: allDates,
         datasets,
       },
-      options: { responsive: true, maintainAspectRatio: false },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            position: isMobile ? "bottom" : "top",
+            labels: {
+              usePointStyle: true,
+              pointStyle: "circle",
+              boxWidth: isMobile ? 8 : 10,
+              boxHeight: isMobile ? 8 : 10,
+              padding: isMobile ? 10 : 14,
+              font: {
+                size: isMobile ? 11 : 12,
+                family: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
+                weight: "600",
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              maxTicksLimit: isMobile ? 5 : 8,
+              font: { size: isMobile ? 10 : 11 },
+            },
+          },
+          y: {
+            ticks: {
+              font: { size: isMobile ? 10 : 11 },
+              callback: (val) => `$${val}`,
+            },
+          },
+        },
+      },
     });
   }
 };
@@ -1012,7 +1064,7 @@ function closeProductModal() {
     "LoonPrice — Canadian Price Comparison | Skincare, Outdoor, Coffee, Vitamins & Pet (CAD)";
   setCanonicalUrl("https://www.loonprice.com/");
   setMetaDescription(
-    "Compare live Canadian prices in CAD across 36 verified retailers for K-Beauty, Outdoor & Fitness, Home, Coffee & Tech, Vitamins, and Pet Supplies on LoonPrice."
+    "Compare live Canadian prices in CAD across verified Canadian retailers for K-Beauty, Outdoor & Fitness, Home, Coffee & Tech, Vitamins, and Pet Supplies on LoonPrice."
   );
   const schemaEl = document.getElementById("loonprice-product-schema");
   if (schemaEl) schemaEl.remove();
@@ -1041,6 +1093,7 @@ function hydrateCatalog(
     hasMoreServerResults = countDistinctReturned >= SERVER_BATCH_SIZE;
   }
   ensureFilterControls();
+  updateHeroStats();
   if (updateDeals) renderTopDeals();
   renderTabs();
   populateFilterDropdowns();
@@ -1114,7 +1167,12 @@ async function runServerSearch({ reset = true } = {}) {
 }
 
 async function init() {
-  const initialSlug = new URLSearchParams(window.location.search).get("product");
+  const params = new URLSearchParams(window.location.search);
+  const initialSlug = params.get("product");
+  const initialCat = params.get("category");
+  const initialDeals = params.get("deals");
+  if (initialCat) activeCategory = initialCat;
+
   setCanonicalUrl(
     initialSlug
       ? `https://www.loonprice.com/?product=${encodeURIComponent(initialSlug)}`
@@ -1122,8 +1180,9 @@ async function init() {
   );
 
   const cached = readCatalogCache();
-  if (cached && !initialSlug) {
+  if (cached && !initialSlug && !initialCat) {
     serverCategoryCounts = cached.categoryCounts || {};
+    liveStoreCount = Number(cached.storeCount || 0);
     const cachedPids = new Set((cached.rows || []).map((r) => r.product_id));
     serverOffset = cachedPids.size;
     hydrateCatalog(cached.categories, cached.rows, {
@@ -1131,6 +1190,13 @@ async function init() {
       updateDeals: true,
       countDistinctReturned: cachedPids.size,
     });
+    if (initialDeals) {
+      const sortEl = document.getElementById("sortSelect");
+      if (sortEl && Array.from(sortEl.options).some((o) => o.value === "savings-desc")) {
+        sortEl.value = "savings-desc";
+        renderProducts();
+      }
+    }
     ensureSupabaseClient().catch(() => {});
     return;
   }
@@ -1153,12 +1219,13 @@ async function init() {
         .order("sort_order", { ascending: true }),
       client.rpc("get_loonprice_category_counts"),
       client.rpc("search_loonprice_catalog", {
-        p_category: null,
+        p_category: activeCategory === "all" ? null : activeCategory,
         p_query: null,
         p_sort: "featured",
         p_limit: SERVER_BATCH_SIZE,
         p_offset: 0,
       }),
+      client.from("stores").select("id", { count: "exact", head: true }),
     ];
 
     if (initialSlug) {
@@ -1170,7 +1237,7 @@ async function init() {
       );
     }
 
-    const [catRes, countRes, firstRes, slugRes] = await Promise.all(calls);
+    const [catRes, countRes, firstRes, storeCountRes, slugRes] = await Promise.all(calls);
     if (catRes.error) throw catRes.error;
     if (firstRes.error) throw firstRes.error;
 
@@ -1182,6 +1249,7 @@ async function init() {
       }
     }
     serverCategoryCounts = countsMap;
+    liveStoreCount = Number(storeCountRes?.count || 0);
 
     const firstRows = firstRes.data || [];
     const slugRows = slugRes && !slugRes.error && slugRes.data ? slugRes.data : [];
@@ -1195,12 +1263,21 @@ async function init() {
     const returnedPids = new Set(firstRows.map((r) => r.product_id));
     serverOffset = returnedPids.size;
 
-    writeCatalogCache(categories, firstRows, countsMap);
+    if (activeCategory === "all") {
+      writeCatalogCache(categories, firstRows, countsMap, liveStoreCount);
+    }
     hydrateCatalog(categories, initialCombined, {
       openInitialSlug: true,
       updateDeals: true,
       countDistinctReturned: returnedPids.size,
     });
+    if (initialDeals) {
+      const sortEl = document.getElementById("sortSelect");
+      if (sortEl && Array.from(sortEl.options).some((o) => o.value === "savings-desc")) {
+        sortEl.value = "savings-desc";
+        renderProducts();
+      }
+    }
   } catch (err) {
     document.getElementById("productGrid").innerHTML = `
       <div class="card">
@@ -1263,3 +1340,44 @@ document.addEventListener("keydown", (e) => {
 });
 
 init();
+
+// Wire top navigation Categories dropdown & Top Deals action
+document.querySelectorAll("[data-nav-cat]").forEach((link) => {
+  link.addEventListener("click", (e) => {
+    const slug = link.getAttribute("data-nav-cat");
+    if (!slug) return;
+    e.preventDefault();
+    activeCategory = slug;
+    activeBrand = "all";
+    activeStore = "all";
+    currentPage = 1;
+    const drop = link.closest(".nav-dropdown");
+    if (drop) drop.classList.remove("open");
+    if (document.activeElement) document.activeElement.blur();
+    renderTabs();
+    runServerSearch({ reset: true });
+    const tabs = document.getElementById("categoryTabs");
+    if (tabs) tabs.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+});
+
+const navTopDealsBtn = document.getElementById("navTopDeals");
+if (navTopDealsBtn) {
+  navTopDealsBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    activeCategory = "all";
+    activeBrand = "all";
+    activeStore = "all";
+    currentPage = 1;
+    const searchEl = document.getElementById("searchInput");
+    if (searchEl) searchEl.value = "";
+    const sortEl = document.getElementById("sortSelect");
+    if (sortEl && Array.from(sortEl.options).some((o) => o.value === "savings-desc")) {
+      sortEl.value = "savings-desc";
+    }
+    renderTabs();
+    runServerSearch({ reset: true });
+    const target = document.getElementById("topDealsStrip") || document.getElementById("categoryTabs");
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
