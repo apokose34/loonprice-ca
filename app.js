@@ -20,10 +20,12 @@ let hasMoreServerResults = false;
 let isLoadingMore = false;
 let serverCategoryCounts = {};
 let liveStoreCount = 0;
+let serverMetaBrands = [];
+let serverMetaStores = [];
 let searchRequestSeq = 0;
 let searchDebounceTimer = null;
 
-const CATALOG_CACHE_KEY = "loonprice_catalog_v5";
+const CATALOG_CACHE_KEY = "loonprice_catalog_v6";
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const COMPARISON_SELECT =
   "product_id,product_slug,brand,product_name,size_value,size_unit,image_url,category_slug,category_name,listing_id,store_name,current_price_cad,in_stock,last_checked_at,unit_price_per_100_cad,free_shipping_threshold_cad,target_url";
@@ -116,11 +118,18 @@ function readCatalogCache() {
   }
 }
 
-function writeCatalogCache(categories, rows, categoryCounts = {}, storeCount = 0) {
+function writeCatalogCache(
+  categories,
+  rows,
+  categoryCounts = {},
+  storeCount = 0,
+  metaBrands = [],
+  metaStores = []
+) {
   try {
     sessionStorage.setItem(
       CATALOG_CACHE_KEY,
-      JSON.stringify({ ts: Date.now(), categories, rows, categoryCounts, storeCount })
+      JSON.stringify({ ts: Date.now(), categories, rows, categoryCounts, storeCount, metaBrands, metaStores })
     );
   } catch {
     // Ignore storage quota errors on mobile/private browsers
@@ -292,7 +301,7 @@ function ensureFilterControls() {
     brandSelect.addEventListener("change", () => {
       activeBrand = brandSelect.value;
       currentPage = 1;
-      renderProducts();
+      runServerSearch({ reset: true });
     });
     searchRow.insertBefore(brandSelect, sortSelect);
   }
@@ -305,7 +314,7 @@ function ensureFilterControls() {
     storeSelect.addEventListener("change", () => {
       activeStore = storeSelect.value;
       currentPage = 1;
-      renderProducts();
+      runServerSearch({ reset: true });
     });
     searchRow.insertBefore(storeSelect, sortSelect);
   }
@@ -366,7 +375,7 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors 36 verified live Canadian retailers daily across Beauty &amp; Skincare, Outdoor &amp; Fitness, Home, Coffee &amp; Tech, Vitamins &amp; Supplements, and Pet Food &amp; Supplies. In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
+      "Our automated tracker monitors verified live Canadian retailers daily across Beauty &amp; Skincare, Outdoor &amp; Fitness, Home, Coffee &amp; Tech, Vitamins &amp; Supplements, and Pet Food &amp; Supplies. In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
   } else if (type === "contact") {
     title.textContent = "Contact & Partnerships";
     body.innerHTML =
@@ -388,31 +397,31 @@ function populateFilterDropdowns() {
   );
 
   if (brandSelect) {
-    const brands = Array.from(new Set(products.map((p) => p.brand))).sort((a, b) =>
-      a.localeCompare(b)
-    );
+    const brands = serverMetaBrands.length
+      ? serverMetaBrands
+      : Array.from(new Set(products.map((p) => p.brand))).sort((a, b) => a.localeCompare(b));
     if (activeBrand !== "all" && !brands.includes(activeBrand)) activeBrand = "all";
     brandSelect.innerHTML =
       `<option value="all">All Brands (${brands.length})</option>` +
       brands
         .map(
           (b) =>
-            `<option value="${b}" ${activeBrand === b ? "selected" : ""}>${b}</option>`
+            `<option value="${b.replace(/"/g, "&quot;")}" ${activeBrand === b ? "selected" : ""}>${b}</option>`
         )
         .join("");
   }
 
   if (storeSelect) {
-    const stores = Array.from(new Set(allRows.map((r) => r.store_name))).sort((a, b) =>
-      a.localeCompare(b)
-    );
+    const stores = serverMetaStores.length
+      ? serverMetaStores
+      : Array.from(new Set(allRows.map((r) => r.store_name))).sort((a, b) => a.localeCompare(b));
     if (activeStore !== "all" && !stores.includes(activeStore)) activeStore = "all";
     storeSelect.innerHTML =
       `<option value="all">All Retailers (${stores.length})</option>` +
       stores
         .map(
           (s) =>
-            `<option value="${s}" ${activeStore === s ? "selected" : ""}>${s}</option>`
+            `<option value="${s.replace(/"/g, "&quot;")}" ${activeStore === s ? "selected" : ""}>${s}</option>`
         )
         .join("");
   }
@@ -504,7 +513,7 @@ function renderTabs() {
       activeStore = "all";
       currentPage = 1;
       renderTabs();
-      runServerSearch({ reset: true });
+      runServerSearch({ reset: true, refreshMeta: true });
     });
   });
 
@@ -673,7 +682,7 @@ window.resetFilters = function () {
   document.getElementById("searchInput").value = "";
   document.getElementById("sortSelect").value = "featured";
   renderTabs();
-  runServerSearch({ reset: true });
+  runServerSearch({ reset: true, refreshMeta: true });
 };
 
 function ensureMobileTableStyles() {
@@ -1108,7 +1117,7 @@ function hydrateCatalog(
   }
 }
 
-async function runServerSearch({ reset = true } = {}) {
+async function runServerSearch({ reset = true, refreshMeta = false } = {}) {
   const reqId = ++searchRequestSeq;
   const query = (document.getElementById("searchInput")?.value || "").trim();
   const sort = document.getElementById("sortSelect")?.value || "featured";
@@ -1123,15 +1132,33 @@ async function runServerSearch({ reset = true } = {}) {
 
   try {
     const client = await ensureSupabaseClient();
-    const { data, error } = await client.rpc("search_loonprice_catalog", {
-      p_category: activeCategory === "all" ? null : activeCategory,
-      p_query: query || null,
-      p_sort: mapRpcSort(sort),
-      p_limit: SERVER_BATCH_SIZE,
-      p_offset: offset,
-    });
-    if (error) throw error;
+    const catParam = activeCategory === "all" ? null : activeCategory;
+    const rpcCalls = [
+      client.rpc("search_loonprice_catalog", {
+        p_category: catParam,
+        p_query: query || null,
+        p_sort: mapRpcSort(sort),
+        p_limit: SERVER_BATCH_SIZE,
+        p_offset: offset,
+        p_brand: activeBrand === "all" ? null : activeBrand,
+        p_store: activeStore === "all" ? null : activeStore,
+      }),
+    ];
+    if (refreshMeta) {
+      rpcCalls.push(client.rpc("get_loonprice_filter_metadata", { p_category: catParam }));
+    }
+
+    const [searchRes, metaRes] = await Promise.all(rpcCalls);
+    if (searchRes.error) throw searchRes.error;
     if (reqId !== searchRequestSeq) return;
+
+    if (metaRes && !metaRes.error && metaRes.data) {
+      if (metaRes.data.active_store_count) liveStoreCount = Number(metaRes.data.active_store_count);
+      serverMetaBrands = Array.isArray(metaRes.data.brands) ? metaRes.data.brands : [];
+      serverMetaStores = Array.isArray(metaRes.data.stores) ? metaRes.data.stores : [];
+    }
+
+    const data = searchRes.data;
 
     const batchRows = data || [];
     const returnedProductIds = new Set(batchRows.map((r) => r.product_id));
@@ -1183,6 +1210,8 @@ async function init() {
   if (cached && !initialSlug && !initialCat) {
     serverCategoryCounts = cached.categoryCounts || {};
     liveStoreCount = Number(cached.storeCount || 0);
+    serverMetaBrands = Array.isArray(cached.metaBrands) ? cached.metaBrands : [];
+    serverMetaStores = Array.isArray(cached.metaStores) ? cached.metaStores : [];
     const cachedPids = new Set((cached.rows || []).map((r) => r.product_id));
     serverOffset = cachedPids.size;
     hydrateCatalog(cached.categories, cached.rows, {
@@ -1212,6 +1241,7 @@ async function init() {
     }
     const client = await ensureSupabaseClient();
 
+    const catParam = activeCategory === "all" ? null : activeCategory;
     const calls = [
       client
         .from("categories")
@@ -1219,13 +1249,15 @@ async function init() {
         .order("sort_order", { ascending: true }),
       client.rpc("get_loonprice_category_counts"),
       client.rpc("search_loonprice_catalog", {
-        p_category: activeCategory === "all" ? null : activeCategory,
+        p_category: catParam,
         p_query: null,
         p_sort: "featured",
         p_limit: SERVER_BATCH_SIZE,
         p_offset: 0,
+        p_brand: null,
+        p_store: null,
       }),
-      client.from("stores").select("id", { count: "exact", head: true }),
+      client.rpc("get_loonprice_filter_metadata", { p_category: catParam }),
     ];
 
     if (initialSlug) {
@@ -1237,7 +1269,7 @@ async function init() {
       );
     }
 
-    const [catRes, countRes, firstRes, storeCountRes, slugRes] = await Promise.all(calls);
+    const [catRes, countRes, firstRes, metaRes, slugRes] = await Promise.all(calls);
     if (catRes.error) throw catRes.error;
     if (firstRes.error) throw firstRes.error;
 
@@ -1249,7 +1281,11 @@ async function init() {
       }
     }
     serverCategoryCounts = countsMap;
-    liveStoreCount = Number(storeCountRes?.count || 0);
+    if (metaRes && !metaRes.error && metaRes.data) {
+      liveStoreCount = Number(metaRes.data.active_store_count || 0);
+      serverMetaBrands = Array.isArray(metaRes.data.brands) ? metaRes.data.brands : [];
+      serverMetaStores = Array.isArray(metaRes.data.stores) ? metaRes.data.stores : [];
+    }
 
     const firstRows = firstRes.data || [];
     const slugRows = slugRes && !slugRes.error && slugRes.data ? slugRes.data : [];
@@ -1264,7 +1300,14 @@ async function init() {
     serverOffset = returnedPids.size;
 
     if (activeCategory === "all") {
-      writeCatalogCache(categories, firstRows, countsMap, liveStoreCount);
+      writeCatalogCache(
+        categories,
+        firstRows,
+        countsMap,
+        liveStoreCount,
+        serverMetaBrands,
+        serverMetaStores
+      );
     }
     hydrateCatalog(categories, initialCombined, {
       openInitialSlug: true,
