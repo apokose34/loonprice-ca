@@ -4,6 +4,7 @@ let sb = null;
 let allCategories = [];
 let allRows = [];
 let allProducts = [];
+let variantGroupsByKey = new Map();
 let minPriceByListing = new Map();
 let activeCategory = "all";
 let activeBrand = "all";
@@ -13,7 +14,7 @@ let priceChartInstance = null;
 let currentPage = 1;
 const PAGE_SIZE = 24;
 
-const CATALOG_CACHE_KEY = "loonprice_catalog_v3";
+const CATALOG_CACHE_KEY = "loonprice_catalog_v4";
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const COMPARISON_SELECT =
   "product_id,product_slug,brand,product_name,size_value,size_unit,image_url,category_slug,category_name,listing_id,store_name,current_price_cad,in_stock,last_checked_at,unit_price_per_100_cad,free_shipping_threshold_cad,target_url";
@@ -117,6 +118,66 @@ function writeCatalogCache(categories, rows) {
   }
 }
 
+function splitVariantName(rawName) {
+  const clean = String(rawName || "").trim();
+  const match = clean.match(/^(.*?)\s*\(([^()]{1,45})\)\s*$/);
+  if (match && match[1].trim().length >= 4 && match[2].trim().length >= 1) {
+    return {
+      baseName: match[1].trim(),
+      variantLabel: match[2].trim(),
+    };
+  }
+  return { baseName: clean, variantLabel: "" };
+}
+
+function buildVariantGroups(products) {
+  const groups = new Map();
+  for (const p of products) {
+    if (!groups.has(p.groupKey)) {
+      groups.set(p.groupKey, []);
+    }
+    groups.get(p.groupKey).push(p);
+  }
+  const result = new Map();
+  for (const [key, variants] of groups.entries()) {
+    variants.sort((a, b) => {
+      const aStock = a.listings.some((l) => l.in_stock);
+      const bStock = b.listings.some((l) => l.in_stock);
+      if (aStock !== bStock) return aStock ? -1 : 1;
+      const priceDiff = Number(a.best.current_price_cad) - Number(b.best.current_price_cad);
+      if (Math.abs(priceDiff) >= 0.01) return priceDiff;
+      return String(a.variantLabel || a.name).localeCompare(String(b.variantLabel || b.name));
+    });
+    const primary = variants[0];
+    const prices = variants.map((v) => Number(v.best.current_price_cad));
+    const minPrice = Math.min(...prices);
+    const maxPrice = Math.max(...prices);
+    const maxSavings = Math.max(...variants.map((v) => v.savings));
+    const bestUnit = Math.min(
+      ...variants.map((v) => Number(v.best.unit_price_per_100_cad ?? 999999))
+    );
+    const storeSet = new Set();
+    for (const v of variants) {
+      for (const l of v.listings) storeSet.add(l.store_name);
+    }
+    result.set(key, {
+      groupKey: key,
+      baseName: primary.baseName,
+      brand: primary.brand,
+      category_slug: primary.category_slug,
+      category_name: primary.category_name,
+      primary,
+      variants,
+      minPrice,
+      maxPrice,
+      maxSavings,
+      bestUnit,
+      storeCount: storeSet.size,
+    });
+  }
+  return result;
+}
+
 window.logStoreClick = function (productId, slug, storeName) {
   if (typeof window.gtag === "function") {
     window.gtag("event", "outbound_store_click", {
@@ -135,11 +196,19 @@ function groupByProduct(rows) {
   const map = new Map();
   for (const row of rows) {
     if (!map.has(row.product_id)) {
+      const { baseName, variantLabel } = splitVariantName(row.product_name);
+      const groupKey = `${row.category_slug}||${String(row.brand || "").toLowerCase()}||${baseName
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim()}`;
       map.set(row.product_id, {
         product_id: row.product_id,
         slug: row.product_slug,
         brand: row.brand,
         name: row.product_name,
+        baseName,
+        variantLabel,
+        groupKey,
         size_value: row.size_value,
         size_unit: row.size_unit,
         image_url: row.image_url,
@@ -273,7 +342,7 @@ window.openInfoModal = function (type) {
   } else if (type === "how") {
     title.textContent = "How LoonPrice Works";
     body.innerHTML =
-      "Our automated tracker monitors 36 verified live Canadian retailers daily across Beauty &amp; Skincare, Coffee &amp; Home Appliances, Outdoor &amp; Fitness, Vitamins &amp; Supplements, and Pet Food &amp; Supplies. In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
+      "Our automated tracker monitors 36 verified live Canadian retailers daily across Beauty &amp; Skincare, Outdoor &amp; Fitness, Home, Coffee &amp; Tech, Vitamins &amp; Supplements, and Pet Food &amp; Supplies. In-stock listings are ranked strictly by lowest item price (CAD)—completely unbiased and transparent. Free-shipping thresholds are shown for reference only and are not added to item prices.";
   } else if (type === "contact") {
     title.textContent = "Contact & Partnerships";
     body.innerHTML =
@@ -329,10 +398,18 @@ function renderTopDeals() {
   const strip = document.getElementById("topDealsStrip");
   if (!strip) return;
 
-  const topDeals = allProducts
+  const seenGroups = new Set();
+  const topDeals = [];
+  const sorted = allProducts
     .filter((p) => p.savings >= 2 && p.listings.some((l) => l.in_stock))
-    .sort((a, b) => b.savings - a.savings)
-    .slice(0, 3);
+    .sort((a, b) => b.savings - a.savings);
+
+  for (const p of sorted) {
+    if (seenGroups.has(p.groupKey)) continue;
+    seenGroups.add(p.groupKey);
+    topDeals.push(p);
+    if (topDeals.length >= 3) break;
+  }
 
   if (!topDeals.length) {
     strip.innerHTML = "";
@@ -357,7 +434,7 @@ function renderTopDeals() {
             }
             <div style="min-width:0;">
               <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;">${d.brand}</div>
-              <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.name}</div>
+              <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.baseName}</div>
               <div style="font-size:13px;font-weight:800;color:#15803d;">$${Number(d.best.current_price_cad).toFixed(2)} CAD <span style="background:#dcfce7;padding:1px 6px;border-radius:4px;font-size:11px;">Save $${d.savings.toFixed(2)}</span></div>
             </div>
           </div>`
@@ -370,15 +447,15 @@ function renderTopDeals() {
 
 function renderTabs(isPartial = false) {
   const nav = document.getElementById("categoryTabs");
-  const grouped = allProducts;
+  const groups = Array.from(variantGroupsByKey.values());
   const counts = {};
-  for (const p of grouped) {
-    counts[p.category_slug] = (counts[p.category_slug] || 0) + 1;
+  for (const g of groups) {
+    counts[g.category_slug] = (counts[g.category_slug] || 0) + 1;
   }
 
   const suffix = isPartial ? "+" : "";
   const buttons = [
-    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${grouped.length}${suffix})</button>`,
+    `<button class="tab-btn ${activeCategory === "all" ? "active" : ""}" data-slug="all">All Active Categories (${groups.length}${suffix})</button>`,
   ];
   for (const cat of allCategories) {
     if (cat.is_coming_soon) {
@@ -420,7 +497,7 @@ function renderProducts() {
   const query = document.getElementById("searchInput").value.trim().toLowerCase();
   const sort = document.getElementById("sortSelect").value;
 
-  let products = allProducts.filter((p) => {
+  const matchedProducts = allProducts.filter((p) => {
     const matchCat = activeCategory === "all" || p.category_slug === activeCategory;
     const matchBrand = activeBrand === "all" || p.brand === activeBrand;
     const matchStore =
@@ -432,23 +509,21 @@ function renderProducts() {
     return matchCat && matchBrand && matchStore && matchQ;
   });
 
+  const displayGroups = Array.from(buildVariantGroups(matchedProducts).values());
+
   if (sort === "price-asc") {
-    products.sort((a, b) => Number(a.best.current_price_cad) - Number(b.best.current_price_cad));
+    displayGroups.sort((a, b) => a.minPrice - b.minPrice);
   } else if (sort === "unit-asc") {
-    products.sort(
-      (a, b) =>
-        Number(a.best.unit_price_per_100_cad ?? 999999) -
-        Number(b.best.unit_price_per_100_cad ?? 999999)
-    );
+    displayGroups.sort((a, b) => a.bestUnit - b.bestUnit);
   } else if (sort === "savings-desc") {
-    products.sort((a, b) => b.savings - a.savings);
+    displayGroups.sort((a, b) => b.maxSavings - a.maxSavings);
   }
 
-  const totalMatches = products.length;
+  const totalMatches = displayGroups.length;
   const totalPages = Math.max(1, Math.ceil(totalMatches / PAGE_SIZE));
   if (currentPage > totalPages) currentPage = totalPages;
   const startIdx = (currentPage - 1) * PAGE_SIZE;
-  const pageProducts = products.slice(startIdx, startIdx + PAGE_SIZE);
+  const pageGroups = displayGroups.slice(startIdx, startIdx + PAGE_SIZE);
 
   if (!totalMatches) {
     grid.innerHTML = `
@@ -460,33 +535,40 @@ function renderProducts() {
     return;
   }
 
-  grid.innerHTML = pageProducts
-    .map((p) => {
+  grid.innerHTML = pageGroups
+    .map((g) => {
+      const p = g.primary;
+      const isMulti = g.variants.length > 1;
+      const cardTitle = isMulti ? g.baseName : p.name;
       const sizeLabel = p.size_unit === "unit" ? "1 Unit" : `${p.size_value} ${p.size_unit}`;
       const unitPill = p.best.unit_price_per_100_cad
         ? `<span class="unit-pill">$${Number(p.best.unit_price_per_100_cad).toFixed(2)} CAD / 100 ${p.size_unit}</span>`
         : "";
       const savingsBadge =
-        p.savings >= 1
-          ? `<span style="display:inline-block;margin-top:6px;margin-left:6px;font-size:12px;font-weight:700;background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:6px;">Save $${p.savings.toFixed(2)} CAD</span>`
+        g.maxSavings >= 1
+          ? `<span style="display:inline-block;margin-top:6px;margin-left:6px;font-size:12px;font-weight:700;background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:6px;">Save $${g.maxSavings.toFixed(2)} CAD</span>`
           : "";
+      const variantPill = isMulti
+        ? `<span style="display:inline-block;margin-top:6px;margin-left:6px;font-size:11px;font-weight:700;background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:6px;">${g.variants.length} options</span>`
+        : "";
       const lowBadge = p.isNinetyDayLow
         ? `<span style="display:inline-block;margin-top:6px;margin-left:6px;font-size:11px;font-weight:700;background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:6px;">90-Day Low</span>`
         : "";
       const imgHtml = p.image_url
-        ? `<img src="${p.image_url}" alt="${p.brand} ${p.name}" loading="lazy" onerror="this.style.display='none'" style="width:100%;height:170px;object-fit:contain;margin-bottom:10px;border-radius:8px;background:#fff;" />`
+        ? `<img src="${p.image_url}" alt="${p.brand} ${cardTitle}" loading="lazy" onerror="this.style.display='none'" style="width:100%;height:170px;object-fit:contain;margin-bottom:10px;border-radius:8px;background:#fff;" />`
         : "";
+      const pricePrefix = isMulti && g.maxPrice - g.minPrice >= 0.01 ? "From " : "";
       return `
       <article class="card">
         <div>
           ${imgHtml}
           <div class="card-brand">${p.brand}</div>
-          <h2 class="card-title">${p.name}</h2>
-          <div class="card-meta">${p.category_name} • ${sizeLabel} • ${p.listings.length} store(s) • Updated ${p.updatedLabel}</div>
+          <h2 class="card-title">${cardTitle}</h2>
+          <div class="card-meta">${p.category_name} • ${isMulti ? `${g.variants.length} sizes/options` : sizeLabel} • ${g.storeCount} store(s) • Updated ${p.updatedLabel}</div>
         </div>
         <div>
           <div class="price-box">
-            <div class="best-price">$${Number(p.best.current_price_cad).toFixed(2)} CAD</div>
+            <div class="best-price">${pricePrefix}$${Number(p.best.current_price_cad).toFixed(2)} CAD</div>
             <div class="best-store">${p.bestTies.length > 1 ? "Tied at" : "Best at"} <strong>${p.bestStoreLabel}</strong></div>
             ${
               p.best.free_shipping_threshold_cad != null
@@ -495,10 +577,10 @@ function renderProducts() {
                   : `<div style="font-size:12px;color:#64748b;margin-top:2px;">Free shipping $${Number(p.best.free_shipping_threshold_cad).toFixed(0)}+</div>`
                 : ""
             }
-            <div>${unitPill}${savingsBadge}${lowBadge}</div>
+            <div>${unitPill}${savingsBadge}${variantPill}${lowBadge}</div>
           </div>
           <button class="btn-primary" style="width:100%;margin-top:10px;" onclick="openProductModal('${p.product_id}')">
-            Compare Stores &amp; History
+            ${isMulti ? "Compare Options & Stores" : "Compare Stores & History"}
           </button>
         </div>
       </article>`;
@@ -558,6 +640,20 @@ function ensureMobileTableStyles() {
   const style = document.createElement("style");
   style.id = "loonprice-mobile-table-css";
   style.textContent = `
+    .lp-variant-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+    .lp-variant-pill {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .lp-variant-pill:hover { border-color: #0f172a; background: #f1f5f9; }
+    .lp-variant-pill.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
     @media (max-width: 640px) {
       #productModal .modal-body { padding: 14px !important; }
       #productModal table thead { display: none !important; }
@@ -635,8 +731,30 @@ window.openProductModal = async function (productId) {
   url.searchParams.set("product", product.slug);
   window.history.replaceState({}, "", url);
 
+  const group = variantGroupsByKey.get(product.groupKey);
+  const variantSelectorHtml =
+    group && group.variants.length > 1
+      ? `
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;">
+        <div style="font-size:12px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.03em;">
+          Select Option / Size (${group.variants.length})
+        </div>
+        <div class="lp-variant-bar">
+          ${group.variants
+            .map((v) => {
+              const label =
+                v.variantLabel ||
+                (v.size_unit !== "unit" ? `${v.size_value} ${v.size_unit}` : "Standard");
+              const isActive = v.product_id === product.product_id;
+              return `<button type="button" class="lp-variant-pill ${isActive ? "active" : ""}" onclick="openProductModal('${v.product_id}')">${label} &bull; $${Number(v.best.current_price_cad).toFixed(2)}</button>`;
+            })
+            .join("")}
+        </div>
+      </div>`
+      : "";
+
   document.getElementById("modalHeader").innerHTML = `
-    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       ${
         product.image_url
           ? `<img src="${product.image_url}" alt="${product.name}" onerror="this.style.display='none'" style="width:84px;height:84px;object-fit:contain;border-radius:8px;border:1px solid #e2e8f0;background:#fff;padding:4px;" />`
@@ -652,6 +770,7 @@ window.openProductModal = async function (productId) {
         }</p>
       </div>
     </div>
+    ${variantSelectorHtml}
   `;
 
   const modalThead = document.querySelector("#productModal .compare-table thead");
@@ -691,9 +810,10 @@ window.openProductModal = async function (productId) {
     )
     .join("");
 
-  const similar = products
-    .filter((p) => p.category_slug === product.category_slug && p.product_id !== product.product_id)
-    .slice(0, 3);
+  const similar = Array.from(variantGroupsByKey.values())
+    .filter((g) => g.category_slug === product.category_slug && g.groupKey !== product.groupKey)
+    .slice(0, 3)
+    .map((g) => g.primary);
 
   let similarContainer = document.getElementById("similarProductsSection");
   if (!similarContainer) {
@@ -711,7 +831,7 @@ window.openProductModal = async function (productId) {
             (s) => `
           <div onclick="openProductModal('${s.product_id}')" style="cursor:pointer;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f8fafc;">
             <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;">${s.brand}</div>
-            <div style="font-size:14px;font-weight:700;margin:4px 0;">${s.name}</div>
+            <div style="font-size:14px;font-weight:700;margin:4px 0;">${s.baseName}</div>
             <div style="font-size:15px;font-weight:800;color:#15803d;">$${Number(s.best.current_price_cad).toFixed(2)} CAD</div>
             <div style="font-size:12px;color:#475569;">${s.bestTies.length > 1 ? "tied at" : "at"} ${s.bestStoreLabel}</div>
           </div>`
@@ -867,7 +987,7 @@ function closeProductModal() {
     "LoonPrice — Canadian Price Comparison | Skincare, Outdoor, Coffee, Vitamins & Pet (CAD)";
   setCanonicalUrl("https://www.loonprice.com/");
   setMetaDescription(
-    "Compare live Canadian prices in CAD across 36 verified retailers for K-Beauty, Outdoor & Fitness, Coffee & Home Appliances, Vitamins, and Pet Supplies on LoonPrice."
+    "Compare live Canadian prices in CAD across 36 verified retailers for K-Beauty, Outdoor & Fitness, Home, Coffee & Tech, Vitamins, and Pet Supplies on LoonPrice."
   );
   const schemaEl = document.getElementById("loonprice-product-schema");
   if (schemaEl) schemaEl.remove();
@@ -914,6 +1034,7 @@ function hydrateCatalog(categories, rows, { isPartial = false, openInitialSlug =
   allCategories = categories || [];
   allRows = rows || [];
   allProducts = groupByProduct(allRows);
+  variantGroupsByKey = buildVariantGroups(allProducts);
   ensureFilterControls();
   renderTopDeals();
   renderTabs(isPartial);
@@ -986,7 +1107,6 @@ async function init() {
     const firstRows = firstRes.data || [];
     const slugRows = slugRes && !slugRes.error && slugRes.data ? slugRes.data : [];
 
-    // Instant first paint with the first 250 rows (plus direct ?product= target if present)
     const seenIds = new Set(firstRows.map((r) => r.listing_id));
     const initialCombined = [...firstRows];
     for (const r of slugRows) {
@@ -1004,7 +1124,6 @@ async function init() {
       return;
     }
 
-    // Stage 2: silently load the rest of the catalog in parallel without blocking UI
     const fullRows = await fetchRemainingComparisonRows(client, firstRows, FIRST_CHUNK);
     writeCatalogCache(categories, fullRows);
 
