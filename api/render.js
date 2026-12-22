@@ -27,6 +27,11 @@ const CATEGORY_META = {
     title: "Pet Food & Supplies Price Comparison Canada (CAD) | LoonPrice",
     desc: "Compare live Canadian CAD prices on pet food, treats, and supplies across verified Canadian pet retailers shipping domestically.",
   },
+  "baby-gear": {
+    name: "Baby Gear & Strollers",
+    title: "Baby Gear & Strollers Price Comparison Canada (CAD) | LoonPrice",
+    desc: "Compare live Canadian CAD prices on UPPAbaby, Bugaboo, Nuna, Cybex, Clek, and Stokke strollers, car seats, and baby gear across verified Canadian retailers.",
+  },
 };
 
 function esc(str) {
