@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LoonPrice — Canadian Price Comparison | Skincare, Outdoor, Coffee, Vitamins &amp; Pet (CAD)</title>
-  <meta name="description" content="Compare daily Canadian dollar (CAD) prices across 36 verified Canadian retailers for K-Beauty, Outdoor &amp; Fitness, Home, Coffee &amp; Tech, Vitamins, and Pet Supplies." />
+  <meta name="description" content="Compare daily Canadian dollar (CAD) prices across verified Canadian retailers for K-Beauty, Outdoor &amp; Fitness, Home, Coffee &amp; Tech, Vitamins, and Pet Supplies." />
   <link rel="icon" type="image/png" href="/logo.png" />
   <link rel="apple-touch-icon" href="/logo.jpg" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="LoonPrice — Canadian Price Comparison Across 36 Verified Retailers (CAD)" />
-  <meta property="og:description" content="Daily CAD price comparison, per-100 mL/g unit prices, and 365-day price history across 36 Canadian retailers. Ships from Canada with zero customs surprises." />
+  <meta property="og:title" content="LoonPrice — Canadian Price Comparison Across Verified Retailers (CAD)" />
+  <meta property="og:description" content="Daily CAD price comparison, per-100 mL/g unit prices, and 365-day price history across verified Canadian retailers. Ships from Canada with zero customs surprises." />
   <meta property="og:image" content="https://www.loonprice.com/logo.jpg" />
   <meta property="og:url" content="https://www.loonprice.com/" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -37,8 +37,19 @@
         <span class="brand-tag">CANADA • CAD</span>
       </a>
       <nav class="top-nav" aria-label="Primary navigation">
-        <a href="#categoryTabs" class="top-nav-link">Categories</a>
-        <a href="#productGrid" class="top-nav-link">Top Deals</a>
+        <div class="nav-dropdown">
+          <button type="button" class="top-nav-link nav-drop-btn" aria-haspopup="true">
+            Categories <span class="nav-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="nav-drop-menu" role="menu">
+            <a href="/?category=beauty-skincare" data-nav-cat="beauty-skincare" role="menuitem">Beauty &amp; Skincare</a>
+            <a href="/?category=outdoor-fitness" data-nav-cat="outdoor-fitness" role="menuitem">Outdoor &amp; Fitness</a>
+            <a href="/?category=home-coffee-appliances" data-nav-cat="home-coffee-appliances" role="menuitem">Home, Coffee &amp; Tech</a>
+            <a href="/?category=vitamins-supplements" data-nav-cat="vitamins-supplements" role="menuitem">Vitamins &amp; Supplements</a>
+            <a href="/?category=pet-supplies" data-nav-cat="pet-supplies" role="menuitem">Pet Food &amp; Supplies</a>
+          </div>
+        </div>
+        <a href="/?deals=1" id="navTopDeals" class="top-nav-link">Top Deals</a>
         <a href="/about" class="top-nav-link">About</a>
       </nav>
       <div class="trust-pill">
@@ -56,17 +67,17 @@
             <div class="hero-eyebrow">🇨🇦 Independent Canadian Price Tracker</div>
             <h1>Find the Lowest Verified Price in Canada</h1>
             <p class="subtitle">
-              Compare live CAD prices, unit-price math, and price history across <strong>36 Canadian retailers</strong> — zero customs or import surprises.
+              Compare live CAD prices, unit-price math, and price history across <strong>verified Canadian retailers</strong> — zero customs or import surprises.
             </p>
           </div>
           <div class="hero-stats" aria-label="Platform highlights">
             <div class="hero-stat">
-              <strong>36</strong>
-              <span>CA Retailers</span>
+              <strong id="liveProductCount">Live</strong>
+              <span>Tracked Products</span>
             </div>
             <div class="hero-stat">
-              <strong>Daily</strong>
-              <span>Live CAD Sync</span>
+              <strong id="liveRetailerCount">Daily</strong>
+              <span>CA Retailers</span>
             </div>
             <div class="hero-stat">
               <strong>$0</strong>
@@ -131,17 +142,3 @@
         <input id="waitlistEmail" type="email" required placeholder="you@example.ca" />
         <button type="submit" class="btn-primary">Notify Me</button>
       </form>
-      <p id="waitlistMsg" class="waitlist-msg"></p>
-    </div>
-  </div>
-
-  <footer class="footer">
-    <div class="container">
-      <span>LoonPrice • Independent Canadian Price Tracker • Prices shown in CAD</span>
-      <a href="/about" style="margin-left:14px;color:#475569;text-decoration:none;font-weight:600;">About</a>
-      <a href="/privacy" style="margin-left:14px;color:#475569;text-decoration:none;font-weight:600;">Privacy &amp; Disclosure</a>
-      <a href="/terms" style="margin-left:14px;color:#475569;text-decoration:none;font-weight:600;">Terms of Use</a>
-    </div>
-  </footer>
-</body>
-</html>
