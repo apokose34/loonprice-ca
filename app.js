@@ -591,7 +591,7 @@ function renderProducts() {
         ? `<span style="display:inline-block;margin-top:6px;margin-left:6px;font-size:11px;font-weight:700;background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:6px;">90-Day Low</span>`
         : "";
       const imgHtml = p.image_url
-        ? `<img src="${p.image_url}" alt="${p.brand} ${cardTitle}" loading="lazy" onerror="this.style.display='none'" style="width:100%;height:170px;object-fit:contain;margin-bottom:10px;border-radius:8px;background:#fff;" />`
+        ? `<img src="${p.image_url}" alt="${p.brand} ${cardTitle}" loading="lazy" onerror="this.style.display='none'" onclick="openProductModal('${p.product_id}')" style="width:100%;height:170px;object-fit:contain;margin-bottom:10px;border-radius:8px;background:#fff;cursor:pointer;" />`
         : "";
       const pricePrefix = isMulti && g.maxPrice - g.minPrice >= 0.01 ? "From " : "";
       return `
@@ -599,7 +599,7 @@ function renderProducts() {
         <div>
           ${imgHtml}
           <div class="card-brand">${p.brand}</div>
-          <h2 class="card-title">${cardTitle}</h2>
+          <h2 class="card-title" onclick="openProductModal('${p.product_id}')" style="cursor:pointer;">${cardTitle}</h2>
           <div class="card-meta">${p.category_name} • ${isMulti ? `${g.variants.length} sizes/options` : sizeLabel} • ${g.storeCount} store(s) • Updated ${p.updatedLabel}</div>
         </div>
         <div>
@@ -1609,3 +1609,84 @@ if (navTopDealsBtn) {
     if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 }
+
+
+// Wire Slide-Out Side Navigation Drawer (Desktop & Mobile)
+(function initSideDrawer() {
+  const openBtn = document.getElementById("menuOpenBtn");
+  const closeBtn = document.getElementById("menuCloseBtn");
+  const drawer = document.getElementById("sideDrawer");
+  const backdrop = document.getElementById("sideDrawerBackdrop");
+  if (!openBtn || !drawer || !backdrop) return;
+
+  function syncDrawerActive() {
+    drawer.querySelectorAll("[data-drawer-cat]").forEach((el) => {
+      el.classList.toggle("active", el.getAttribute("data-drawer-cat") === activeCategory);
+    });
+  }
+
+  function openDrawer() {
+    syncDrawerActive();
+    drawer.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+    backdrop.classList.remove("hidden");
+    backdrop.setAttribute("aria-hidden", "false");
+    openBtn.setAttribute("aria-expanded", "true");
+    document.body.classList.add("drawer-open");
+  }
+
+  function closeDrawer() {
+    drawer.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+    backdrop.classList.add("hidden");
+    backdrop.setAttribute("aria-hidden", "true");
+    openBtn.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("drawer-open");
+  }
+
+  openBtn.addEventListener("click", openDrawer);
+  if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
+  backdrop.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+  });
+
+  drawer.querySelectorAll("[data-drawer-cat]").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      const slug = link.getAttribute("data-drawer-cat");
+      if (!slug) return;
+      e.preventDefault();
+      activeCategory = slug;
+      activeBrand = "all";
+      activeStore = "all";
+      currentPage = 1;
+      closeDrawer();
+      renderTabs();
+      runServerSearch({ reset: true });
+      const tabs = document.getElementById("categoryTabs");
+      if (tabs) tabs.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+
+  const drawerDeals = document.getElementById("drawerTopDeals");
+  if (drawerDeals) {
+    drawerDeals.addEventListener("click", (e) => {
+      e.preventDefault();
+      activeCategory = "all";
+      activeBrand = "all";
+      activeStore = "all";
+      currentPage = 1;
+      const searchEl = document.getElementById("searchInput");
+      if (searchEl) searchEl.value = "";
+      const sortEl = document.getElementById("sortSelect");
+      if (sortEl && Array.from(sortEl.options).some((o) => o.value === "savings-desc")) {
+        sortEl.value = "savings-desc";
+      }
+      closeDrawer();
+      renderTabs();
+      runServerSearch({ reset: true });
+      const target = document.getElementById("topDealsStrip") || document.getElementById("categoryTabs");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+})();
